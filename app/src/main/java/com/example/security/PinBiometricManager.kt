@@ -1,6 +1,7 @@
 package com.example.security
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -10,6 +11,19 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+
+enum class BiometricAvailability {
+    AVAILABLE,
+    NONE_ENROLLED,
+    NO_HARDWARE,
+    UNAVAILABLE
+}
+
+tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
+}
 
 /**
  * Manages salted PBKDF2-HMAC-SHA256 PIN verification and AndroidX BiometricPrompt authentication.
@@ -21,6 +35,9 @@ class PinBiometricManager(private val context: Context) {
         private const val KEY_PIN_SALT = "pin_salt_v1"
         private const val ITERATIONS = 65_536
         private const val KEY_LENGTH_BITS = 256
+        private const val BIOMETRIC_AUTHENTICATORS =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
     }
 
     private val prefs by lazy {
@@ -38,11 +55,11 @@ class PinBiometricManager(private val context: Context) {
         prefs.edit()
             .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-            .apply()
+            .commit()
     }
 
     fun clearPin() {
-        prefs.edit().remove(KEY_PIN_HASH).remove(KEY_PIN_SALT).apply()
+        prefs.edit().remove(KEY_PIN_HASH).remove(KEY_PIN_SALT).commit()
     }
 
     fun verifyPin(candidatePin: String): Boolean {
@@ -60,20 +77,36 @@ class PinBiometricManager(private val context: Context) {
         return factory.generateSecret(spec).encoded
     }
 
-    fun canUseBiometrics(): Boolean {
+    fun getBiometricAvailability(): BiometricAvailability {
         val manager = BiometricManager.from(context)
-        val result = manager.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.BIOMETRIC_WEAK
-        )
-        return result == BiometricManager.BIOMETRIC_SUCCESS
+        return when (manager.canAuthenticate(BIOMETRIC_AUTHENTICATORS)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> BiometricAvailability.AVAILABLE
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricAvailability.NONE_ENROLLED
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> BiometricAvailability.NO_HARDWARE
+            else -> BiometricAvailability.UNAVAILABLE
+        }
+    }
+
+    fun canUseBiometrics(): Boolean = getBiometricAvailability() == BiometricAvailability.AVAILABLE
+
+    fun biometricUnavailableMessage(): String = when (getBiometricAvailability()) {
+        BiometricAvailability.NONE_ENROLLED ->
+            "No fingerprint or face is enrolled on this device. Please enroll one in Android Settings first."
+        BiometricAvailability.NO_HARDWARE ->
+            "This device does not have available biometric hardware."
+        BiometricAvailability.UNAVAILABLE ->
+            "Biometric authentication is currently unavailable on this device."
+        BiometricAvailability.AVAILABLE -> ""
     }
 
     fun authenticateBiometric(
         activity: FragmentActivity,
         title: String = "Unlock SF Editor",
         subtitle: String = "Verify your identity to access local documents",
+        negativeButtonText: String = "Use PIN",
         onSuccess: () -> Unit,
+        onCancel: () -> Unit = {},
         onError: (String) -> Unit
     ) {
         val executor = ContextCompat.getMainExecutor(activity)
@@ -85,7 +118,14 @@ class PinBiometricManager(private val context: Context) {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
-                onError(errString.toString())
+                if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                    errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                    errorCode == BiometricPrompt.ERROR_CANCELED
+                ) {
+                    onCancel()
+                } else {
+                    onError(errString.toString())
+                }
             }
 
             override fun onAuthenticationFailed() {
@@ -96,7 +136,8 @@ class PinBiometricManager(private val context: Context) {
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setNegativeButtonText("Use PIN")
+            .setAllowedAuthenticators(BIOMETRIC_AUTHENTICATORS)
+            .setNegativeButtonText(negativeButtonText)
             .build()
 
         BiometricPrompt(activity, executor, callback).authenticate(promptInfo)

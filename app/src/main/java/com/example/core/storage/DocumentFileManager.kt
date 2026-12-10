@@ -80,6 +80,12 @@ class DocumentFileManager(private val context: Context) {
 
     suspend fun importUriToDocuments(uri: Uri, preferredExt: String = "pdf"): ImportedFileResult =
         withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             val resolvedName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis()}.$preferredExt"
             val ext = resolvedName.substringAfterLast('.', preferredExt).lowercase(Locale.US)
             val destFile = createUniqueFile(documentsDir, resolvedName, ext)

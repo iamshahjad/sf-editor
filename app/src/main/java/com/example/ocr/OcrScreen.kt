@@ -62,6 +62,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
+import com.example.core.ui.rememberSingleImagePicker
+import com.example.core.ui.takePersistableReadPermissionSafe
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -74,9 +76,7 @@ fun OcrScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val allDocs by container.repository.allDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val history by container.repository.ocrHistory.collectAsStateWithLifecycle(initialValue = emptyList())
-    val pdfDocs = remember(allDocs) { allDocs.filter { it.name.endsWith(".pdf", true) } }
 
     var selectedLanguage by remember { mutableStateOf(OcrLanguage.ENGLISH_LATIN) }
     var extractedText by remember { mutableStateOf("") }
@@ -87,7 +87,6 @@ fun OcrScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
-    var showPdfPicker by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -97,30 +96,55 @@ fun OcrScreen(
 
     BackHandler(onBack = onBack)
 
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
+    // Native Android Photo Picker (with GetContent("image/*") fallback) for OCR Gallery Import
+    val launchImagePicker = rememberSingleImagePicker { uri ->
+        scope.launch {
+            isProcessing = true
+            errorBanner = null
+            statusBanner = null
+            try {
+                val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 1800)
+                    ?: throw IllegalStateException("Could not decode image.")
+                val result = OcrEngine.recognizeBitmap(bmp, selectedLanguage)
+                lastOcrPages.forEach { (old, _) -> if (!old.isRecycled) old.recycle() }
+                lastOcrPages = listOf(bmp to result)
+                extractedText = result.fullText
+                sourceLabel = container.fileManager.queryDisplayName(uri) ?: "Selected Image"
+                if (result.fullText.isNotBlank()) {
+                    container.repository.saveOcrHistory(sourceLabel, selectedLanguage.label, result.fullText)
+                    statusBanner = "Recognized ${result.lines.size} line(s) offline (${selectedLanguage.label})"
+                } else {
+                    statusBanner = "No readable text found in image."
+                }
+            } catch (e: Exception) {
+                errorBanner = e.localizedMessage ?: "OCR failed."
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
+    // Direct Native Android System File Manager for PDF OCR
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
             scope.launch {
                 isProcessing = true
                 errorBanner = null
                 statusBanner = null
                 try {
-                    val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 1800)
-                        ?: throw IllegalStateException("Could not decode image.")
-                    val result = OcrEngine.recognizeBitmap(bmp, selectedLanguage)
+                    val doc = container.repository.importFromSafUri(uri)
+                    val (text, pages) = OcrEngine.recognizePdfPages(File(doc.filePath), selectedLanguage)
                     lastOcrPages.forEach { (old, _) -> if (!old.isRecycled) old.recycle() }
-                    lastOcrPages = listOf(bmp to result)
-                    extractedText = result.fullText
-                    sourceLabel = container.fileManager.queryDisplayName(uri) ?: "Selected Image"
-                    if (result.fullText.isNotBlank()) {
-                        container.repository.saveOcrHistory(sourceLabel, selectedLanguage.label, result.fullText)
-                        statusBanner = "Recognized ${result.lines.size} line(s) offline (${selectedLanguage.label})"
-                    } else {
-                        statusBanner = "No readable text found in image."
-                    }
+                    lastOcrPages = pages
+                    extractedText = text
+                    sourceLabel = doc.name
+                    container.repository.saveOcrHistory(doc.name, selectedLanguage.label, text)
+                    statusBanner = "OCR completed on ${pages.size} page(s) of ${doc.name}"
                 } catch (e: Exception) {
-                    errorBanner = e.localizedMessage ?: "OCR failed."
+                    errorBanner = e.localizedMessage ?: "PDF OCR failed."
                 } finally {
                     isProcessing = false
                 }
@@ -173,11 +197,7 @@ fun OcrScreen(
             // Input Source Buttons
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
-                    onClick = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                    onClick = launchImagePicker,
                     enabled = !isProcessing,
                     modifier = Modifier
                         .weight(1f)
@@ -188,7 +208,7 @@ fun OcrScreen(
                     Text("From Image")
                 }
                 OutlinedButton(
-                    onClick = { showPdfPicker = true },
+                    onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
                     enabled = !isProcessing,
                     modifier = Modifier
                         .weight(1f)
@@ -344,53 +364,5 @@ fun OcrScreen(
                 }
             }
         }
-    }
-
-    if (showPdfPicker) {
-        AlertDialog(
-            onDismissRequest = { showPdfPicker = false },
-            title = { Text("Select PDF for Offline OCR") },
-            text = {
-                if (pdfDocs.isEmpty()) {
-                    Text("No local PDFs found yet. Scan or import a PDF first.")
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pdfDocs.take(10).forEach { doc ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showPdfPicker = false
-                                        scope.launch {
-                                            isProcessing = true
-                                            errorBanner = null
-                                            try {
-                                                val (text, pages) = OcrEngine.recognizePdfPages(File(doc.filePath), selectedLanguage)
-                                                lastOcrPages.forEach { (old, _) -> if (!old.isRecycled) old.recycle() }
-                                                lastOcrPages = pages
-                                                extractedText = text
-                                                sourceLabel = doc.name
-                                                container.repository.saveOcrHistory(doc.name, selectedLanguage.label, text)
-                                                statusBanner = "OCR completed on ${pages.size} page(s) of ${doc.name}"
-                                            } catch (e: Exception) {
-                                                errorBanner = e.localizedMessage ?: "PDF OCR failed."
-                                            } finally {
-                                                isProcessing = false
-                                            }
-                                        }
-                                    }
-                            ) {
-                                Text("${doc.name} (${doc.pageCount} pg)", modifier = Modifier.padding(12.dp))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPdfPicker = false }) { Text("Close") }
-            }
-        )
     }
 }

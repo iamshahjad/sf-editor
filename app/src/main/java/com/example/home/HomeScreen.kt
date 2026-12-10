@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -90,6 +91,7 @@ import com.example.core.ui.SfEmptyDocumentsCard
 import com.example.core.ui.SfSectionHeader
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.SfToolActionTile
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.examtools.ExamImageToolType
 import com.example.pdftools.PdfToolId
 import com.example.ui.theme.AmberGold
@@ -141,24 +143,30 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenAllDocuments: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allDocs by container.repository.allDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val recentDocs by container.repository.recentDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteDocs by container.repository.favoriteDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
-    val pdfDocs = remember(allDocs) { allDocs.filter { it.name.endsWith(".pdf", true) } }
 
-    var docPickerMode by remember { mutableStateOf<String?>(null) } // "VIEW", "EDIT", "SIGN"
+    var pendingPdfAction by remember { mutableStateOf("VIEW") } // "VIEW", "EDIT", "SIGN"
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     val importPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            val action = pendingPdfAction
             scope.launch {
                 runCatching { container.repository.importFromSafUri(uri) }
                     .onSuccess { doc ->
-                        statusBanner = "Imported ${doc.name}"
-                        if (doc.name.endsWith(".pdf", true)) onOpenReader(doc.id)
+                        statusBanner = "Loaded ${doc.name}"
+                        when (action) {
+                            "EDIT" -> onOpenEditor(doc.id, false)
+                            "SIGN" -> onOpenEditor(doc.id, true)
+                            else -> onOpenReader(doc.id)
+                        }
                     }
                     .onFailure { statusBanner = it.localizedMessage ?: "Import failed" }
             }
@@ -168,10 +176,12 @@ fun HomeScreen(
     val workspaceActions = listOf(
         HomeMainAction("Scan Document", "Auto-crop & enhance", Icons.Filled.DocumentScanner, BrandPrimary, "home_scan_doc", onOpenScanner),
         HomeMainAction("Edit PDF", "Text, notes & draw", Icons.Filled.EditNote, IndigoAccent, "home_edit_pdf") {
-            if (pdfDocs.size == 1) onOpenEditor(pdfDocs.first().id, false) else docPickerMode = "EDIT"
+            pendingPdfAction = "EDIT"
+            importPdfLauncher.launch(arrayOf("application/pdf"))
         },
         HomeMainAction("View PDF", "Reader & search", Icons.Filled.PictureAsPdf, BrandError, "home_view_pdf") {
-            if (pdfDocs.size == 1) onOpenReader(pdfDocs.first().id) else docPickerMode = "VIEW"
+            pendingPdfAction = "VIEW"
+            importPdfLauncher.launch(arrayOf("application/pdf"))
         },
         HomeMainAction("Merge PDF", "Combine documents", Icons.AutoMirrored.Filled.CallMerge, BrandDeepPurple, "home_merge_pdf") {
             onOpenTool(PdfToolId.MERGE)
@@ -183,7 +193,8 @@ fun HomeScreen(
             onOpenTool(PdfToolId.PDF_TO_WORD)
         },
         HomeMainAction("Sign PDF", "Electronic signature", Icons.Filled.Draw, Color(0xFF9333EA), "home_sign_pdf") {
-            if (pdfDocs.size == 1) onOpenEditor(pdfDocs.first().id, true) else docPickerMode = "SIGN"
+            pendingPdfAction = "SIGN"
+            importPdfLauncher.launch(arrayOf("application/pdf"))
         },
         HomeMainAction("OCR Scanner", "Offline EN & Hindi", Icons.Filled.TextSnippet, TealCyan, "home_ocr_scanner", onOpenOcr)
     )
@@ -387,7 +398,10 @@ fun HomeScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { importPdfLauncher.launch(arrayOf("application/pdf")) },
+                                    onClick = {
+                                        pendingPdfAction = "VIEW"
+                                        importPdfLauncher.launch(arrayOf("application/pdf"))
+                                    },
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         containerColor = if (isDarkSurface) BrandDarkSurface else PureWhite,
                                         contentColor = if (isDarkSurface) BrandSecondary else BrandDeepPurple
@@ -699,70 +713,6 @@ fun HomeScreen(
                 item { Spacer(Modifier.height(14.dp)) }
             }
         }
-    }
-
-    // PDF Picker Dialog for View / Edit / Sign shortcuts when 0 or 2+ PDFs exist
-    docPickerMode?.let { mode ->
-        AlertDialog(
-            onDismissRequest = { docPickerMode = null },
-            title = {
-                Text(
-                    when (mode) {
-                        "EDIT" -> "Select PDF to Edit"
-                        "SIGN" -> "Select PDF to Sign"
-                        else -> "Select PDF to View"
-                    }
-                )
-            },
-            text = {
-                if (pdfDocs.isEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("No local PDFs found yet. Scan a paper document or import a PDF from your device.")
-                        Button(
-                            onClick = {
-                                docPickerMode = null
-                                importPdfLauncher.launch(arrayOf("application/pdf"))
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Import PDF from Device") }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pdfDocs.take(8).forEach { doc ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        docPickerMode = null
-                                        when (mode) {
-                                            "EDIT" -> onOpenEditor(doc.id, false)
-                                            "SIGN" -> onOpenEditor(doc.id, true)
-                                            else -> onOpenReader(doc.id)
-                                        }
-                                    }
-                            ) {
-                                Text(
-                                    "${doc.name} (${doc.pageCount} pg)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    docPickerMode = null
-                    importPdfLauncher.launch(arrayOf("application/pdf"))
-                }) { Text("Import Other PDF") }
-            },
-            dismissButton = {
-                TextButton(onClick = { docPickerMode = null }) { Text("Cancel") }
-            }
-        )
     }
 }
 

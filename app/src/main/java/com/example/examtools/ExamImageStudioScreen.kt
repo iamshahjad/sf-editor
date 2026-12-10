@@ -60,8 +60,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +82,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
 import com.example.core.ui.SfStatusBanner
+import com.example.core.ui.rememberSingleImagePicker
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.Cobalt500
 import com.example.ui.theme.Cobalt600
@@ -124,18 +130,28 @@ fun ExamImageStudioScreen(
         ExamImageToolType.PASSPORT_PHOTO_MAKER -> Icons.Filled.Badge
     }
 
-    // Zero-permission Android Photo Picker (Google Play compliant)
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) vm.selectImageFromUri(uri)
+    // Zero-permission Android Photo Picker with GetContent("image/*") fallback
+    val launchPhotoPicker = rememberSingleImagePicker { uri ->
+        vm.selectImageFromUri(uri)
     }
 
     // SAF fallback for image files stored in Drive/Downloads
     val safImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) vm.selectImageFromUri(uri)
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            vm.selectImageFromUri(uri)
+        }
+    }
+
+    // Immediately open native Photos / Albums when launching this image tool
+    var autoLaunchedPicker by rememberSaveable(toolType) { mutableStateOf(false) }
+    LaunchedEffect(toolType) {
+        if (!autoLaunchedPicker && !state.hasSourceImage) {
+            autoLaunchedPicker = true
+            launchPhotoPicker()
+        }
     }
 
     // SAF JPG export
@@ -253,11 +269,7 @@ fun ExamImageStudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = launchPhotoPicker,
                                 colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = PureWhite),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier

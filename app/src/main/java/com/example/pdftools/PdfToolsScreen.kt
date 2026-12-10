@@ -61,26 +61,30 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfSectionHeader
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.SfToolActionTile
+import com.example.core.ui.rememberMultiImagePicker
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.scanner.ImageProcessingEngine
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.Cobalt600
@@ -138,40 +142,119 @@ fun PdfToolsScreen(
     onOpenScanner: () -> Unit,
     onOpenEditorForDoc: (Long, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val allDocs by container.repository.allDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
-    val pdfDocs = remember(allDocs) {
-        allDocs.filter { it.mimeType.contains("pdf", true) || it.name.endsWith(".pdf", true) }
-    }
 
-    var activeTool by remember(initialTool) { mutableStateOf(initialTool) }
+    var pendingToolForPicker by remember { mutableStateOf<PdfToolId?>(null) }
+    var activeTool by remember { mutableStateOf<PdfToolId?>(null) }
+    var pickedPrimaryDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var pickedMergeDocs by remember { mutableStateOf<List<DocumentEntity>>(emptyList()) }
+    var pickedDonorDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var consumedInitialTool by rememberSaveable(initialTool) { mutableStateOf(false) }
+
     var isRunning by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lastOutputDocId by remember { mutableStateOf<Long?>(null) }
 
-    // Photo Picker for Images / JPG / PNG to PDF
-    val imageToPdfLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
-    ) { uris ->
-        if (uris.isNotEmpty()) {
+    // Native Android System File Manager for any single-PDF tool
+    val singlePdfPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val targetTool = pendingToolForPicker ?: activeTool
+        pendingToolForPicker = null
+        if (uri != null && targetTool != null) {
+            context.takePersistableReadPermissionSafe(uri)
             scope.launch {
                 isRunning = true
                 errorMessage = null
                 try {
-                    val bitmaps = uris.mapNotNull { container.fileManager.decodeSampledBitmapFromUri(it, 1800) }
-                    require(bitmaps.isNotEmpty()) { "Could not read selected images." }
-                    val dest = container.fileManager.createUniqueFile(container.fileManager.documentsDir, "Images_to_PDF_${System.currentTimeMillis() % 10000}", "pdf")
-                    val pages = ImageProcessingEngine.exportBitmapsToPdf(bitmaps, dest)
-                    bitmaps.forEach { it.recycle() }
-                    val doc = container.repository.registerLocalFile(dest, dest.name, "application/pdf", pages)
-                    statusMessage = "Converted ${uris.size} image(s) into ${doc.name}"
-                    lastOutputDocId = doc.id
+                    val doc = container.repository.importFromSafUri(uri)
+                    pickedPrimaryDoc = doc
+                    pickedDonorDoc = null
+                    activeTool = targetTool
                 } catch (e: Exception) {
-                    errorMessage = e.localizedMessage ?: "Conversion failed."
+                    errorMessage = e.localizedMessage ?: "Failed to load selected PDF."
                 } finally {
                     isRunning = false
                 }
+            }
+        }
+    }
+
+    // Native Android System File Manager (Multi-select) for Merge PDF
+    val multiPdfPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val targetTool = pendingToolForPicker ?: activeTool
+        pendingToolForPicker = null
+        if (uris.isNotEmpty() && targetTool == PdfToolId.MERGE) {
+            scope.launch {
+                isRunning = true
+                errorMessage = null
+                try {
+                    val imported = uris.map { uri ->
+                        context.takePersistableReadPermissionSafe(uri)
+                        container.repository.importFromSafUri(uri)
+                    }
+                    val combined = if (activeTool == PdfToolId.MERGE) {
+                        (pickedMergeDocs + imported).distinctBy { it.id }
+                    } else {
+                        imported
+                    }
+                    pickedMergeDocs = combined
+                    activeTool = PdfToolId.MERGE
+                } catch (e: Exception) {
+                    errorMessage = e.localizedMessage ?: "Failed to load selected PDFs."
+                } finally {
+                    isRunning = false
+                }
+            }
+        }
+    }
+
+    // Native Android System File Manager for selecting a 2nd donor PDF (Insert PDF Pages)
+    val donorPdfPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            scope.launch {
+                isRunning = true
+                errorMessage = null
+                try {
+                    pickedDonorDoc = container.repository.importFromSafUri(uri)
+                } catch (e: Exception) {
+                    errorMessage = e.localizedMessage ?: "Failed to load donor PDF."
+                } finally {
+                    isRunning = false
+                }
+            }
+        }
+    }
+
+    // Direct Native Android Photo Picker (with GetMultipleContents fallback) for Images to PDF
+    val launchMultiImagePicker = rememberMultiImagePicker(maxItems = 30) { uris ->
+        scope.launch {
+            isRunning = true
+            errorMessage = null
+            try {
+                val bitmaps = uris.mapNotNull { container.fileManager.decodeSampledBitmapFromUri(it, 1800) }
+                require(bitmaps.isNotEmpty()) { "Could not read selected images." }
+                val dest = container.fileManager.createUniqueFile(
+                    container.fileManager.documentsDir,
+                    "Images_to_PDF_${System.currentTimeMillis() % 10000}",
+                    "pdf"
+                )
+                val pages = ImageProcessingEngine.exportBitmapsToPdf(bitmaps, dest)
+                bitmaps.forEach { it.recycle() }
+                val doc = container.repository.registerLocalFile(dest, dest.name, "application/pdf", pages)
+                statusMessage = "Converted ${uris.size} image(s) into ${doc.name}"
+                lastOutputDocId = doc.id
+            } catch (e: Exception) {
+                errorMessage = e.localizedMessage ?: "Conversion failed."
+            } finally {
+                isRunning = false
             }
         }
     }
@@ -181,6 +264,7 @@ fun PdfToolsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
             scope.launch {
                 isRunning = true
                 errorMessage = null
@@ -201,6 +285,35 @@ fun PdfToolsScreen(
                     isRunning = false
                 }
             }
+        }
+    }
+
+    fun launchToolPicker(tool: PdfToolId) {
+        when (tool) {
+            PdfToolId.IMAGES_TO_PDF -> launchMultiImagePicker()
+            PdfToolId.WORD_TO_PDF -> {
+                docxPickerLauncher.launch(
+                    arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                )
+            }
+            PdfToolId.MERGE -> {
+                pendingToolForPicker = PdfToolId.MERGE
+                pickedMergeDocs = emptyList()
+                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            }
+            else -> {
+                pendingToolForPicker = tool
+                pickedPrimaryDoc = null
+                pickedDonorDoc = null
+                singlePdfPickerLauncher.launch(arrayOf("application/pdf"))
+            }
+        }
+    }
+
+    LaunchedEffect(initialTool) {
+        if (initialTool != null && !consumedInitialTool) {
+            consumedInitialTool = true
+            launchToolPicker(initialTool)
         }
     }
 
@@ -318,21 +431,7 @@ fun PdfToolsScreen(
                                 icon = tool.icon,
                                 accentColor = tool.color,
                                 testTagName = "pdf_tool_${tool.name.lowercase()}",
-                                onClick = {
-                                    when (tool) {
-                                        PdfToolId.IMAGES_TO_PDF -> {
-                                            imageToPdfLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                        PdfToolId.WORD_TO_PDF -> {
-                                            docxPickerLauncher.launch(
-                                                arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-                                            )
-                                        }
-                                        else -> activeTool = tool
-                                    }
-                                },
+                                onClick = { launchToolPicker(tool) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -347,8 +446,26 @@ fun PdfToolsScreen(
     activeTool?.let { tool ->
         PdfToolRunnerDialog(
             tool = tool,
-            pdfDocs = pdfDocs,
-            onDismiss = { activeTool = null },
+            pickedDoc = pickedPrimaryDoc,
+            pickedMergeDocs = pickedMergeDocs,
+            pickedDonorDoc = pickedDonorDoc,
+            onChangePrimaryPdf = {
+                pendingToolForPicker = tool
+                singlePdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
+            onAddMoreMergePdfs = {
+                pendingToolForPicker = PdfToolId.MERGE
+                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
+            onPickDonorPdf = {
+                donorPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
+            onDismiss = {
+                activeTool = null
+                pickedPrimaryDoc = null
+                pickedMergeDocs = emptyList()
+                pickedDonorDoc = null
+            },
             onRunTool = { block ->
                 activeTool = null
                 scope.launch {
@@ -375,18 +492,19 @@ fun PdfToolsScreen(
 @Composable
 private fun PdfToolRunnerDialog(
     tool: PdfToolId,
-    pdfDocs: List<DocumentEntity>,
+    pickedDoc: DocumentEntity?,
+    pickedMergeDocs: List<DocumentEntity>,
+    pickedDonorDoc: DocumentEntity?,
+    onChangePrimaryPdf: () -> Unit,
+    onAddMoreMergePdfs: () -> Unit,
+    onPickDonorPdf: () -> Unit,
     container: SfEditorContainer,
     onDismiss: () -> Unit,
     onRunTool: (suspend () -> Pair<String, Long?>) -> Unit
 ) {
-    var selectedDoc by remember { mutableStateOf(pdfDocs.firstOrNull()) }
-    var secondDoc by remember { mutableStateOf(pdfDocs.getOrNull(1)) }
-    var selectedMultiIds by remember { mutableStateOf(pdfDocs.take(2).map { it.id }.toSet()) }
-
-    var startPageText by remember { mutableStateOf("1") }
-    var endPageText by remember { mutableStateOf("1") }
-    var pageSpecText by remember { mutableStateOf("1") }
+    var startPageText by remember(pickedDoc?.id) { mutableStateOf("1") }
+    var endPageText by remember(pickedDoc?.id) { mutableStateOf((pickedDoc?.pageCount ?: 1).toString()) }
+    var pageSpecText by remember(pickedDoc?.id) { mutableStateOf("1") }
     var rotateDeg by remember { mutableIntStateOf(90) }
     var compressionLevel by remember { mutableStateOf(CompressionLevel.MEDIUM) }
     var pageNumberPos by remember { mutableStateOf(PageNumberPosition.BOTTOM_CENTER) }
@@ -416,56 +534,67 @@ private fun PdfToolRunnerDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (pdfDocs.isEmpty()) {
+                if (tool == PdfToolId.MERGE) {
                     Text(
-                        "No local PDF documents available yet. Scan a document or import a PDF in the Documents tab first.",
-                        style = MaterialTheme.typography.bodyMedium
+                        "Selected PDFs (${pickedMergeDocs.size}):",
+                        style = MaterialTheme.typography.labelLarge
                     )
-                } else {
-                    if (tool == PdfToolId.MERGE) {
-                        Text("Select 2 or more PDFs to merge:", style = MaterialTheme.typography.labelLarge)
-                        pdfDocs.forEach { doc ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedMultiIds = if (doc.id in selectedMultiIds) {
-                                            selectedMultiIds - doc.id
-                                        } else {
-                                            selectedMultiIds + doc.id
-                                        }
-                                    }
-                            ) {
-                                Checkbox(
-                                    checked = doc.id in selectedMultiIds,
-                                    onCheckedChange = { checked ->
-                                        selectedMultiIds = if (checked) selectedMultiIds + doc.id else selectedMultiIds - doc.id
-                                    }
-                                )
-                                Text(doc.name, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
-                            }
+                    pickedMergeDocs.forEachIndexed { idx, doc ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${doc.name} (${doc.pageCount} pg)",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
-                    } else {
-                        Text("Select source PDF:", style = MaterialTheme.typography.labelLarge)
-                        pdfDocs.take(8).forEach { doc ->
-                            val isSel = selectedDoc?.id == doc.id
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent),
+                    }
+                    if (pickedMergeDocs.size < 2) {
+                        Text(
+                            "Select at least 2 PDF files from your device to merge.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onAddMoreMergePdfs,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Add More PDFs from Files")
+                    }
+                } else {
+                    pickedDoc?.let { doc ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selectedDoc = doc }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
                                     text = "${doc.name} (${doc.pageCount} pg)",
                                     style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(10.dp)
+                                    modifier = Modifier.weight(1f)
                                 )
+                                TextButton(onClick = onChangePrimaryPdf) {
+                                    Text("Change")
+                                }
                             }
                         }
                     }
+                }
+
+                if (tool == PdfToolId.MERGE || pickedDoc != null) {
 
                     // Tool-specific controls
                     when (tool) {
@@ -526,18 +655,24 @@ private fun PdfToolRunnerDialog(
                             )
                         }
                         PdfToolId.INSERT_FROM_PDF -> {
-                            Text("Select donor PDF to insert:", style = MaterialTheme.typography.labelLarge)
-                            pdfDocs.filter { it.id != selectedDoc?.id }.take(5).forEach { doc ->
-                                val isSel = secondDoc?.id == doc.id
+                            pickedDonorDoc?.let { donor ->
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { secondDoc = doc }
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(doc.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                    Text(
+                                        "Donor PDF: ${donor.name} (${donor.pageCount} pg)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = onPickDonorPdf,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (pickedDonorDoc == null) "Pick Donor PDF from Files" else "Change Donor PDF")
                             }
                             OutlinedTextField(
                                 value = pageSpecText,
@@ -651,24 +786,30 @@ private fun PdfToolRunnerDialog(
         },
         confirmButton = {
             Button(
-                enabled = pdfDocs.isNotEmpty() && (tool != PdfToolId.MERGE || selectedMultiIds.size >= 2),
+                enabled = when (tool) {
+                    PdfToolId.MERGE -> pickedMergeDocs.size >= 2
+                    PdfToolId.INSERT_FROM_PDF -> pickedDoc != null && pickedDonorDoc != null
+                    else -> pickedDoc != null
+                },
                 modifier = Modifier.testTag("pdf_tool_execute_btn"),
                 onClick = {
                     onRunTool {
                         val fm = container.fileManager
                         val repo = container.repository
-                        val doc = selectedDoc ?: error("No PDF selected")
+
+                        if (tool == PdfToolId.MERGE) {
+                            val files = pickedMergeDocs.map { File(it.filePath) }
+                            val out = fm.createUniqueFile(fm.documentsDir, "Merged_${System.currentTimeMillis() % 10000}", "pdf")
+                            val pages = PdfToolkitEngine.mergePdfs(files, out)
+                            val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
+                            return@onRunTool "Merged ${files.size} PDFs into ${saved.name} ($pages pages)" to saved.id
+                        }
+
+                        val doc = pickedDoc ?: error("No PDF selected")
                         val srcFile = File(doc.filePath)
                         val stem = doc.name.substringBeforeLast('.')
 
                         when (tool) {
-                            PdfToolId.MERGE -> {
-                                val files = pdfDocs.filter { it.id in selectedMultiIds }.map { File(it.filePath) }
-                                val out = fm.createUniqueFile(fm.documentsDir, "Merged_${System.currentTimeMillis() % 10000}", "pdf")
-                                val pages = PdfToolkitEngine.mergePdfs(files, out)
-                                val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Merged ${files.size} PDFs into ${saved.name} ($pages pages)" to saved.id
-                            }
                             PdfToolId.SPLIT -> {
                                 val s = startPageText.toIntOrNull() ?: 1
                                 val e = endPageText.toIntOrNull() ?: doc.pageCount
@@ -725,7 +866,7 @@ private fun PdfToolRunnerDialog(
                                 "Inserted blank A4 page -> ${saved.name} ($pages pages)" to saved.id
                             }
                             PdfToolId.INSERT_FROM_PDF -> {
-                                val donor = secondDoc ?: error("Select a second PDF to insert pages from.")
+                                val donor = pickedDonorDoc ?: error("Select a second PDF to insert pages from.")
                                 val p = pageSpecText.toIntOrNull() ?: doc.pageCount
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Spliced", "pdf")
                                 val pages = PdfToolkitEngine.insertPagesFromPdf(srcFile, File(donor.filePath), p, out)

@@ -1,18 +1,14 @@
 package com.example.security
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
@@ -26,29 +22,53 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.fragment.app.FragmentActivity
 import com.example.core.ui.SfBrandMark
 
 @Composable
 fun FullScreenAppLockOverlay(
     pinManager: PinBiometricManager,
     biometricEnabled: Boolean,
+    autoPromptBiometric: Boolean = true,
     onUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var hasAutoPrompted by remember { mutableStateOf(false) }
+
+    fun launchBiometric() {
+        val activity = context.findFragmentActivity()
+        if (activity != null) {
+            pinManager.authenticateBiometric(
+                activity = activity,
+                title = "Unlock SF Editor",
+                subtitle = "Verify your fingerprint or face to continue",
+                negativeButtonText = "Use PIN",
+                onSuccess = onUnlocked,
+                onCancel = { errorMsg = null },
+                onError = { msg -> errorMsg = msg }
+            )
+        }
+    }
+
+    LaunchedEffect(biometricEnabled, autoPromptBiometric) {
+        if (autoPromptBiometric && biometricEnabled && !hasAutoPrompted && pinManager.canUseBiometrics()) {
+            hasAutoPrompted = true
+            launchBiometric()
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -77,6 +97,7 @@ fun FullScreenAppLockOverlay(
                 onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
                 label = { Text("Security PIN") },
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 singleLine = true,
                 isError = errorMsg != null,
                 supportingText = { errorMsg?.let { Text(it) } },
@@ -108,16 +129,7 @@ fun FullScreenAppLockOverlay(
             if (biometricEnabled && pinManager.canUseBiometrics()) {
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = {
-                        val activity = context as? FragmentActivity
-                        if (activity != null) {
-                            pinManager.authenticateBiometric(
-                                activity = activity,
-                                onSuccess = onUnlocked,
-                                onError = { msg -> errorMsg = msg }
-                            )
-                        }
-                    },
+                    onClick = { launchBiometric() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("applock_biometric_btn")
@@ -135,12 +147,36 @@ fun FullScreenAppLockOverlay(
 fun PinUnlockDialog(
     pinManager: PinBiometricManager,
     title: String,
+    biometricEnabled: Boolean = false,
     onDismiss: () -> Unit,
     onUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var hasAutoPrompted by remember { mutableStateOf(false) }
+
+    fun launchBiometric() {
+        val activity = context.findFragmentActivity()
+        if (activity != null) {
+            pinManager.authenticateBiometric(
+                activity = activity,
+                title = title,
+                subtitle = "Verify with fingerprint or face",
+                negativeButtonText = "Use PIN",
+                onSuccess = onUnlocked,
+                onCancel = { errorMsg = null },
+                onError = { errorMsg = it }
+            )
+        }
+    }
+
+    LaunchedEffect(biometricEnabled) {
+        if (biometricEnabled && !hasAutoPrompted && pinManager.canUseBiometrics()) {
+            hasAutoPrompted = true
+            launchBiometric()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -152,25 +188,20 @@ fun PinUnlockDialog(
                     onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinInput = it },
                     label = { Text("Enter Security PIN") },
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     isError = errorMsg != null,
                     supportingText = { errorMsg?.let { Text(it) } },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pin_unlock_dialog_input")
                 )
-                if (pinManager.canUseBiometrics()) {
+                if (biometricEnabled && pinManager.canUseBiometrics()) {
                     OutlinedButton(
-                        onClick = {
-                            val activity = context as? FragmentActivity
-                            if (activity != null) {
-                                pinManager.authenticateBiometric(
-                                    activity = activity,
-                                    title = title,
-                                    onSuccess = onUnlocked,
-                                    onError = { errorMsg = it }
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = { launchBiometric() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pin_unlock_dialog_biometric_btn")
                     ) {
                         Icon(Icons.Filled.Fingerprint, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -186,9 +217,11 @@ fun PinUnlockDialog(
                     if (pinManager.verifyPin(pinInput)) {
                         onUnlocked()
                     } else {
-                        errorMsg = "Incorrect PIN"
+                        errorMsg = "Incorrect PIN. Please try again."
+                        pinInput = ""
                     }
-                }
+                },
+                modifier = Modifier.testTag("pin_unlock_dialog_verify_btn")
             ) { Text("Verify") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

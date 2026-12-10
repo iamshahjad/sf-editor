@@ -62,15 +62,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +83,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
+import com.example.core.ui.rememberSingleImagePicker
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CrimsonRed
 import com.example.ui.theme.DeepNavy900
@@ -102,10 +107,9 @@ fun ExamAnalyzerScreen(
     onBack: () -> Unit,
     onOpenPdfReader: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val vm: ExamAnalyzerViewModel = viewModel(factory = ExamAnalyzerViewModel.Factory(container))
     val state by vm.uiState.collectAsStateWithLifecycle()
-    val localDocs by container.repository.allDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
-    val localPdfs = remember(localDocs) { localDocs.filter { it.name.endsWith(".pdf", true) || it.name.endsWith(".txt", true) } }
 
     val darkSurface = MaterialTheme.colorScheme.background.red < 0.2f
     val purpleAccent = if (darkSurface) ExamLavender400 else ExamPurple600
@@ -114,7 +118,6 @@ fun ExamAnalyzerScreen(
 
     var showPasteSheetDialog by remember { mutableStateOf(false) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
-    var showLocalDocPicker by remember { mutableStateOf(false) }
     var editingQuestion by remember { mutableStateOf<ExamQuestionItem?>(null) }
     var showAddQuestionDialog by remember { mutableStateOf(false) }
 
@@ -129,21 +132,33 @@ fun ExamAnalyzerScreen(
     val sheetFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) vm.importResponseSheetFromUri(uri)
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            vm.importResponseSheetFromUri(uri)
+        }
     }
 
-    // Photo Picker for Scanned / Photographed Response Sheet (Offline ML Kit OCR)
-    val sheetPhotoLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) vm.importResponseSheetFromImageUri(uri)
+    // Direct Native Android Photo Picker (with GetContent fallback) for Photographed Response Sheets
+    val launchSheetPhotoPicker = rememberSingleImagePicker { uri ->
+        vm.importResponseSheetFromImageUri(uri)
     }
 
     // SAF Picker for Optional Official Answer Key (PDF / TXT / CSV)
     val keyFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) vm.importAnswerKeyFromUri(uri)
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            vm.importAnswerKeyFromUri(uri)
+        }
+    }
+
+    var autoLaunchedPicker by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!autoLaunchedPicker && state.questions.isEmpty() && state.sourceFileName == null) {
+            autoLaunchedPicker = true
+            launchSheetPhotoPicker()
+        }
     }
 
     BackHandler(onBack = onBack)
@@ -302,11 +317,7 @@ fun ExamAnalyzerScreen(
                                 Text("Upload File")
                             }
                             OutlinedButton(
-                                onClick = {
-                                    sheetPhotoLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = launchSheetPhotoPicker,
                                 border = BorderStroke(1.dp, purpleAccent.copy(alpha = 0.6f)),
                                 modifier = Modifier
                                     .weight(1f)
@@ -320,7 +331,7 @@ fun ExamAnalyzerScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
-                                onClick = { showLocalDocPicker = true },
+                                onClick = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("exam_pick_local_btn")
@@ -668,37 +679,6 @@ fun ExamAnalyzerScreen(
                 ) { Text("Apply Key") }
             },
             dismissButton = { TextButton(onClick = { showPasteKeyDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Pick Local SF Editor PDF Dialog
-    if (showLocalDocPicker) {
-        AlertDialog(
-            onDismissRequest = { showLocalDocPicker = false },
-            title = { Text("Select Local PDF / TXT") },
-            text = {
-                if (localPdfs.isEmpty()) {
-                    Text("No local PDFs found in Documents yet. Use Upload File to pick from device storage.")
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        localPdfs.take(10).forEach { doc ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showLocalDocPicker = false
-                                        vm.importResponseSheetFromLocalFile(File(doc.filePath), doc.name)
-                                    }
-                            ) {
-                                Text("${doc.name} (${doc.pageCount} pg)", modifier = Modifier.padding(12.dp))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showLocalDocPicker = false }) { Text("Close") } }
         )
     }
 

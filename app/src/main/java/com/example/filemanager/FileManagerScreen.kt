@@ -76,6 +76,7 @@ import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfDocumentRowCard
 import com.example.core.ui.SfEmptyDocumentsCard
 import com.example.core.ui.SfStatusBanner
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.security.PinUnlockDialog
 import com.example.ui.theme.SfScreenHeadingTextStyle
 import com.example.ui.theme.sfHeadingColor
@@ -142,6 +143,7 @@ fun FileManagerScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
             scope.launch {
                 try {
                     val doc = container.repository.importFromSafUri(uri, selectedFolderId)
@@ -304,14 +306,15 @@ fun FileManagerScreen(
                     FilterChip(
                         selected = activeTab == tab,
                         onClick = {
-                            if (tab == DocFilterTab.VAULT && !vaultUnlocked) {
-                                if (container.pinBiometricManager.hasPinConfigured()) {
+                            if (tab == DocFilterTab.VAULT) {
+                                if (!vaultUnlocked && settings.isPinLockEnabled && container.pinBiometricManager.hasPinConfigured()) {
                                     showVaultUnlockDialog = true
                                 } else {
                                     vaultUnlocked = true
                                     activeTab = tab
                                 }
                             } else {
+                                vaultUnlocked = false
                                 activeTab = tab
                             }
                         },
@@ -636,6 +639,7 @@ fun FileManagerScreen(
         PinUnlockDialog(
             pinManager = container.pinBiometricManager,
             title = "Unlock Encrypted Private Vault",
+            biometricEnabled = settings.isBiometricEnabled,
             onDismiss = { showVaultUnlockDialog = false },
             onUnlocked = {
                 showVaultUnlockDialog = false

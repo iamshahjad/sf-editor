@@ -49,11 +49,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,6 +69,9 @@ import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfBrandMark
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
+import com.example.security.BiometricAvailability
+import com.example.security.PinUnlockDialog
+import com.example.security.findFragmentActivity
 import com.example.ui.theme.FooterCreditPrimary
 import com.example.ui.theme.FooterCreditSecondary
 import com.example.ui.theme.SfScreenHeadingTextStyle
@@ -80,19 +86,55 @@ fun SettingsScreen(
     container: SfEditorContainer,
     onOpenAiAssistant: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettingsState())
 
     var tempSizeBytes by remember { mutableLongStateOf(0L) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showDisablePinVerifyDialog by remember { mutableStateOf(false) }
+    var pendingBiometricAfterPin by remember { mutableStateOf(false) }
     var showClearCacheConfirm by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         tempSizeBytes = container.fileManager.getTempCacheSizeBytes()
     }
 
-    val biometricAvailable = remember { container.pinBiometricManager.canUseBiometrics() }
+    val biometricAvailable = container.pinBiometricManager.canUseBiometrics()
+
+    fun promptBiometricVerificationToEnable() {
+        val availability = container.pinBiometricManager.getBiometricAvailability()
+        if (availability != BiometricAvailability.AVAILABLE) {
+            errorMessage = container.pinBiometricManager.biometricUnavailableMessage()
+            return
+        }
+        val activity = context.findFragmentActivity()
+        if (activity == null) {
+            errorMessage = "Unable to launch biometric prompt from this context."
+            return
+        }
+        container.pinBiometricManager.authenticateBiometric(
+            activity = activity,
+            title = "Enable Biometric Unlock",
+            subtitle = "Verify your fingerprint or face to activate",
+            negativeButtonText = "Cancel",
+            onSuccess = {
+                scope.launch {
+                    container.preferences.setBiometricEnabled(true)
+                    errorMessage = null
+                    statusMessage = "Biometric unlock enabled"
+                }
+            },
+            onCancel = {
+                statusMessage = "Biometric verification cancelled"
+            },
+            onError = { msg ->
+                errorMessage = msg
+            }
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -113,6 +155,9 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            errorMessage?.let {
+                SfStatusBanner(message = it, isError = true, onDismiss = { errorMessage = null })
+            }
             statusMessage?.let {
                 SfStatusBanner(message = it, isError = false, onDismiss = { statusMessage = null })
             }
@@ -201,14 +246,20 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.isPinLockEnabled,
                         onCheckedChange = { enable ->
+                            errorMessage = null
                             if (enable) {
+                                pendingBiometricAfterPin = false
                                 showPinSetupDialog = true
                             } else {
-                                scope.launch {
-                                    container.pinBiometricManager.clearPin()
-                                    container.preferences.setPinLockEnabled(false)
-                                    container.preferences.setBiometricEnabled(false)
-                                    statusMessage = "App PIN lock disabled"
+                                if (container.pinBiometricManager.hasPinConfigured()) {
+                                    showDisablePinVerifyDialog = true
+                                } else {
+                                    scope.launch {
+                                        container.pinBiometricManager.clearPin()
+                                        container.preferences.setPinLockEnabled(false)
+                                        container.preferences.setBiometricEnabled(false)
+                                        statusMessage = "App PIN lock disabled"
+                                    }
                                 }
                             }
                         },
@@ -218,7 +269,10 @@ fun SettingsScreen(
 
                 if (settings.isPinLockEnabled) {
                     OutlinedButton(
-                        onClick = { showPinSetupDialog = true },
+                        onClick = {
+                            pendingBiometricAfterPin = false
+                            showPinSetupDialog = true
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Change Security PIN")
@@ -243,9 +297,24 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = settings.isBiometricEnabled,
-                        enabled = settings.isPinLockEnabled && biometricAvailable,
                         onCheckedChange = { enabled ->
-                            scope.launch { container.preferences.setBiometricEnabled(enabled) }
+                            errorMessage = null
+                            if (enabled) {
+                                val availability = container.pinBiometricManager.getBiometricAvailability()
+                                if (availability != BiometricAvailability.AVAILABLE) {
+                                    errorMessage = container.pinBiometricManager.biometricUnavailableMessage()
+                                } else if (!settings.isPinLockEnabled || !container.pinBiometricManager.hasPinConfigured()) {
+                                    pendingBiometricAfterPin = true
+                                    showPinSetupDialog = true
+                                } else {
+                                    promptBiometricVerificationToEnable()
+                                }
+                            } else {
+                                scope.launch {
+                                    container.preferences.setBiometricEnabled(false)
+                                    statusMessage = "Biometric unlock disabled"
+                                }
+                            }
                         },
                         modifier = Modifier.testTag("settings_biometric_switch")
                     )
@@ -354,16 +423,28 @@ fun SettingsScreen(
         var pin2 by remember { mutableStateOf("") }
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { showPinSetupDialog = false },
-            title = { Text("Configure Security PIN") },
+            onDismissRequest = {
+                showPinSetupDialog = false
+                pendingBiometricAfterPin = false
+            },
+            title = {
+                Text(if (pendingBiometricAfterPin) "Set PIN Fallback First" else "Configure Security PIN")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose a 4 to 8 digit PIN stored locally using salted PBKDF2-HMAC-SHA256.")
+                    Text(
+                        if (pendingBiometricAfterPin) {
+                            "Create a 4 to 8 digit PIN first as a secure fallback for Biometric Unlock."
+                        } else {
+                            "Choose a 4 to 8 digit numeric PIN stored securely using salted PBKDF2-HMAC-SHA256."
+                        }
+                    )
                     OutlinedTextField(
                         value = pin1,
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pin1 = it },
                         label = { Text("Enter PIN (4-8 digits)") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("settings_pin_field1")
                     )
@@ -372,6 +453,7 @@ fun SettingsScreen(
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pin2 = it },
                         label = { Text("Confirm PIN") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
                         isError = err != null,
                         supportingText = { err?.let { Text(it) } },
@@ -387,16 +469,47 @@ fun SettingsScreen(
                             pin1 != pin2 -> err = "PINs do not match."
                             else -> {
                                 container.pinBiometricManager.savePin(pin1)
-                                scope.launch { container.preferences.setPinLockEnabled(true) }
+                                val shouldEnableBio = pendingBiometricAfterPin
+                                pendingBiometricAfterPin = false
                                 showPinSetupDialog = false
-                                statusMessage = "Security PIN enabled"
+                                scope.launch { container.preferences.setPinLockEnabled(true) }
+                                if (shouldEnableBio) {
+                                    promptBiometricVerificationToEnable()
+                                } else {
+                                    statusMessage = "App PIN lock enabled"
+                                }
                             }
                         }
                     },
                     modifier = Modifier.testTag("settings_pin_save_btn")
                 ) { Text("Save PIN") }
             },
-            dismissButton = { TextButton(onClick = { showPinSetupDialog = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPinSetupDialog = false
+                        pendingBiometricAfterPin = false
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDisablePinVerifyDialog) {
+        PinUnlockDialog(
+            pinManager = container.pinBiometricManager,
+            title = "Verify PIN to Disable Lock",
+            biometricEnabled = settings.isBiometricEnabled,
+            onDismiss = { showDisablePinVerifyDialog = false },
+            onUnlocked = {
+                showDisablePinVerifyDialog = false
+                scope.launch {
+                    container.pinBiometricManager.clearPin()
+                    container.preferences.setPinLockEnabled(false)
+                    container.preferences.setBiometricEnabled(false)
+                    statusMessage = "App PIN lock disabled"
+                }
+            }
         )
     }
 

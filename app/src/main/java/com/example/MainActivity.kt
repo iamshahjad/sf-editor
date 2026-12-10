@@ -128,9 +128,11 @@ class MainActivity : FragmentActivity() {
         val container = SfEditorContainer.getInstance(applicationContext)
 
         setContent {
-            val settings by container.preferences.settingsFlow
-                .collectAsStateWithLifecycle(initialValue = AppSettingsState())
+            val loadedSettings by container.preferences.settingsFlow
+                .collectAsStateWithLifecycle(initialValue = null)
+            val settings = loadedSettings ?: AppSettingsState()
 
+            var hasInitializedLock by remember { mutableStateOf(false) }
             var isUnlocked by remember { mutableStateOf(false) }
             var showBrandSplash by remember { mutableStateOf(true) }
 
@@ -139,8 +141,13 @@ class MainActivity : FragmentActivity() {
                 showBrandSplash = false
             }
 
-            LaunchedEffect(settings.isPinLockEnabled) {
-                if (!settings.isPinLockEnabled || !container.pinBiometricManager.hasPinConfigured()) {
+            LaunchedEffect(loadedSettings) {
+                val resolved = loadedSettings ?: return@LaunchedEffect
+                val pinLockActive = resolved.isPinLockEnabled && container.pinBiometricManager.hasPinConfigured()
+                if (!hasInitializedLock) {
+                    hasInitializedLock = true
+                    isUnlocked = !pinLockActive
+                } else if (!pinLockActive) {
                     isUnlocked = true
                 }
             }
@@ -160,13 +167,18 @@ class MainActivity : FragmentActivity() {
 
             SfEditorTheme(themeMode = settings.themeMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (settings.isPinLockEnabled && container.pinBiometricManager.hasPinConfigured() && !isUnlocked) {
+                    val mustShowLock = hasInitializedLock &&
+                        settings.isPinLockEnabled &&
+                        container.pinBiometricManager.hasPinConfigured() &&
+                        !isUnlocked
+                    if (mustShowLock) {
                         FullScreenAppLockOverlay(
                             pinManager = container.pinBiometricManager,
                             biometricEnabled = settings.isBiometricEnabled,
+                            autoPromptBiometric = !showBrandSplash,
                             onUnlocked = { isUnlocked = true }
                         )
-                    } else {
+                    } else if (hasInitializedLock) {
                         SfEditorRootShell(container = container)
                     }
 
