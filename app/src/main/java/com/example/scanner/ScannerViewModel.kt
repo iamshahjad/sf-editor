@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.ocr.OcrEngine
+import com.example.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +28,8 @@ data class ScannedPageItem(
     val rawFilePath: String,
     val processedFilePath: String,
     val quad: DocumentQuad = DocumentQuad(),
-    val adjustments: ImageAdjustments = ImageAdjustments()
+    val adjustments: ImageAdjustments = ImageAdjustments(),
+    val strokes: List<PageStroke> = emptyList()
 )
 
 enum class ScannerStage {
@@ -38,26 +41,40 @@ enum class ScannerStage {
 data class ScannerUiState(
     val stage: ScannerStage = ScannerStage.CAMERA_CAPTURE,
     val mode: ScanMode = ScanMode.DOCUMENT,
+    val documentTitle: String = defaultScanTitle(),
     val pages: List<ScannedPageItem> = emptyList(),
     val selectedPageIndex: Int = 0,
     val retakeTargetIndex: Int? = null,
     val flashEnabled: Boolean = false,
     val autoCaptureEnabled: Boolean = true,
+    val applyFilterToAllPages: Boolean = false,
     val isProcessing: Boolean = false,
+    val isRunningOcr: Boolean = false,
+    val ocrExtractedText: String? = null,
+    val ocrLanguage: OcrLanguage = OcrLanguage.MULTILINGUAL,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val lastSavedDocument: DocumentEntity? = null,
     val previewRevision: Int = 0
 )
 
+private fun defaultScanTitle(): String {
+    val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date())
+    return "SF Scan $dateStr"
+}
+
 class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScannerUiState())
     val uiState: StateFlow<ScannerUiState> = _uiState.asStateFlow()
 
+    fun updateDocumentTitle(newTitle: String) {
+        _uiState.update { it.copy(documentTitle = newTitle) }
+    }
+
     fun setMode(mode: ScanMode) {
         val defaultFilter = when (mode) {
-            ScanMode.RECEIPT -> ScanFilterType.BLACK_AND_WHITE
+            ScanMode.RECEIPT -> ScanFilterType.LIGHT_TEXT
             else -> ScanFilterType.COLOR_ENHANCED
         }
         _uiState.update { state ->
@@ -81,6 +98,92 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                 statusMessage = if (next) "Auto-Capture enabled" else "Auto-Capture paused (tap shutter manually)"
             )
         }
+    }
+
+    fun setApplyFilterToAllPages(enabled: Boolean) {
+        _uiState.update { it.copy(applyFilterToAllPages = enabled) }
+        if (enabled) {
+            val state = _uiState.value
+            val current = state.pages.getOrNull(state.selectedPageIndex) ?: return
+            applyFilterAcrossAllPages(current.adjustments.filter, current.adjustments.filterIntensity)
+        }
+    }
+
+    fun selectFilter(filter: ScanFilterType) {
+        val state = _uiState.value
+        if (state.applyFilterToAllPages && state.pages.size > 1) {
+            val intensity = state.pages.getOrNull(state.selectedPageIndex)?.adjustments?.filterIntensity ?: 1.0f
+            applyFilterAcrossAllPages(filter, intensity)
+        } else {
+            updateCurrentAdjustments { it.copy(filter = filter) }
+        }
+    }
+
+    fun setFilterIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.3f, 1.5f)
+        val state = _uiState.value
+        if (state.applyFilterToAllPages && state.pages.size > 1) {
+            val filter = state.pages.getOrNull(state.selectedPageIndex)?.adjustments?.filter ?: ScanFilterType.COLOR_ENHANCED
+            applyFilterAcrossAllPages(filter, clamped)
+        } else {
+            updateCurrentAdjustments { it.copy(filterIntensity = clamped) }
+        }
+    }
+
+    fun setPageSizePreset(preset: PageSizePreset) {
+        _uiState.update { state ->
+            val idx = state.selectedPageIndex
+            if (idx !in state.pages.indices) return@update state
+            val list = state.pages.toMutableList()
+            list[idx] = list[idx].copy(adjustments = list[idx].adjustments.copy(pageSize = preset))
+            state.copy(pages = list, statusMessage = "Page size set to ${preset.label}")
+        }
+    }
+
+    fun applyStrokesToCurrentPage(addedStrokes: List<PageStroke>) {
+        if (addedStrokes.isEmpty()) return
+        _uiState.update { state ->
+            val idx = state.selectedPageIndex
+            if (idx !in state.pages.indices) return@update state
+            val list = state.pages.toMutableList()
+            list[idx] = list[idx].copy(strokes = list[idx].strokes + addedStrokes)
+            state.copy(pages = list)
+        }
+        reprocessCurrentPage(moveToReview = false)
+    }
+
+    fun runOcrOnCurrentPage(language: OcrLanguage = _uiState.value.ocrLanguage) {
+        val state = _uiState.value
+        val page = state.pages.getOrNull(state.selectedPageIndex) ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningOcr = true, ocrLanguage = language, errorMessage = null) }
+            try {
+                val bmp = container.fileManager.decodeSampledBitmapFromFile(File(page.processedFilePath), 1600)
+                    ?: throw IllegalStateException("Could not load page for OCR.")
+                val res = try {
+                    OcrEngine.recognizeBitmap(bmp, language)
+                } finally {
+                    bmp.recycle()
+                }
+                _uiState.update {
+                    it.copy(
+                        isRunningOcr = false,
+                        ocrExtractedText = res.fullText.ifBlank { "No readable text was detected on this page." }
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRunningOcr = false,
+                        errorMessage = e.localizedMessage ?: "OCR extraction failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearOcrResult() {
+        _uiState.update { it.copy(ocrExtractedText = null, isRunningOcr = false) }
     }
 
     fun openCameraForMorePages() {
@@ -167,7 +270,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
 
     private suspend fun ingestCapturedBitmap(bitmap: Bitmap, openCropForSingle: Boolean) {
         val mode = _uiState.value.mode
-        val defaultFilter = if (mode == ScanMode.RECEIPT) ScanFilterType.BLACK_AND_WHITE else ScanFilterType.COLOR_ENHANCED
+        val defaultFilter = if (mode == ScanMode.RECEIPT) ScanFilterType.LIGHT_TEXT else ScanFilterType.COLOR_ENHANCED
 
         if (mode == ScanMode.BOOK && _uiState.value.retakeTargetIndex == null) {
             val (leftBmp, rightBmp) = withContext(Dispatchers.Default) {
@@ -302,6 +405,33 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
         updateCurrentAdjustments { it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) }
     }
 
+    private fun applyFilterAcrossAllPages(filter: ScanFilterType, intensity: Float) {
+        val updatedPages = _uiState.value.pages.map { page ->
+            page.copy(adjustments = page.adjustments.copy(filter = filter, filterIntensity = intensity))
+        }
+        _uiState.update { it.copy(pages = updatedPages, isProcessing = true) }
+        viewModelScope.launch {
+            try {
+                for (page in updatedPages) {
+                    val raw = container.fileManager.decodeSampledBitmapFromFile(File(page.rawFilePath), 1800) ?: continue
+                    val processed = ImageProcessingEngine.processDocumentBitmap(raw, page.quad, page.adjustments, page.strokes)
+                    raw.recycle()
+                    ImageProcessingEngine.saveBitmapAsJpg(processed, File(page.processedFilePath), 92)
+                    processed.recycle()
+                }
+                _uiState.update { s ->
+                    s.copy(
+                        isProcessing = false,
+                        previewRevision = s.previewRevision + 1,
+                        statusMessage = "Applied ${filter.label} to all ${updatedPages.size} page(s)"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isProcessing = false, errorMessage = e.localizedMessage) }
+            }
+        }
+    }
+
     private fun reprocessCurrentPage(moveToReview: Boolean) {
         val state = _uiState.value
         val idx = state.selectedPageIndex
@@ -311,7 +441,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
             try {
                 val raw = container.fileManager.decodeSampledBitmapFromFile(File(page.rawFilePath), 1800)
                     ?: throw IllegalStateException("Scan source image not found.")
-                val processed = ImageProcessingEngine.processDocumentBitmap(raw, page.quad, page.adjustments)
+                val processed = ImageProcessingEngine.processDocumentBitmap(raw, page.quad, page.adjustments, page.strokes)
                 raw.recycle()
                 ImageProcessingEngine.saveBitmapAsJpg(processed, File(page.processedFilePath), 92)
                 processed.recycle()
@@ -326,10 +456,6 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                 _uiState.update { it.copy(isProcessing = false, errorMessage = e.localizedMessage) }
             }
         }
-    }
-
-    fun movePage(index: Int, delta: Int) {
-        reorderPage(index, index + delta)
     }
 
     fun reorderPage(fromIndex: Int, toIndex: Int) {
@@ -367,14 +493,10 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Exports the current scan session to cache in [format] (PDF, JPG, JPEG, PNG, or WEBP)
-     * with [quality] (High, Medium, Compressed) and returns the file list + MIME type for sharing.
-     */
     fun exportForShare(
         format: ExportFormat,
         quality: ExportQuality,
-        customName: String = "",
+        customName: String = _uiState.value.documentTitle,
         onReady: (files: List<File>, mimeType: String) -> Unit
     ) {
         val pages = _uiState.value.pages
@@ -384,9 +506,9 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
             try {
                 val shareDir = File(container.fileManager.tempDir, "share_exports").apply { mkdirs() }
-                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                val baseName = customName.ifBlank { "SF_Scan_$stamp" }
+                val baseName = customName.ifBlank { defaultScanTitle() }
                 val bitmaps = loadPreparedPageBitmaps(pages, mode)
+                val pageSizes = pages.map { it.adjustments.pageSize }
 
                 val exportedFiles = ArrayList<File>()
                 try {
@@ -396,7 +518,8 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                             bitmaps = bitmaps,
                             outputPdfFile = outPdf,
                             jpegQuality = quality.pdfQuality,
-                            maxDimension = quality.maxDimension
+                            maxDimension = quality.maxDimension,
+                            pageSizes = pageSizes
                         )
                         exportedFiles.add(outPdf)
                     } else {
@@ -422,7 +545,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
     }
 
     fun saveScan(
-        customName: String,
+        customName: String = _uiState.value.documentTitle,
         format: ExportFormat = ExportFormat.PDF,
         quality: ExportQuality = ExportQuality.HIGH
     ) {
@@ -432,9 +555,9 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
             try {
-                val defaultStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                val docBaseName = customName.ifBlank { "SF_Scan_$defaultStamp" }
+                val docBaseName = customName.ifBlank { defaultScanTitle() }
                 val bitmaps = loadPreparedPageBitmaps(pages, mode)
+                val pageSizes = pages.map { it.adjustments.pageSize }
 
                 var savedEntity: DocumentEntity? = null
                 var statusMsg = ""
@@ -449,7 +572,8 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                             bitmaps = bitmaps,
                             outputPdfFile = destPdf,
                             jpegQuality = quality.pdfQuality,
-                            maxDimension = quality.maxDimension
+                            maxDimension = quality.maxDimension,
+                            pageSizes = pageSizes
                         )
                         savedEntity = container.repository.registerLocalFile(
                             file = destPdf,
@@ -488,9 +612,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Save failed.")
-                }
+                _uiState.update { it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Save failed.") }
             }
         }
     }
