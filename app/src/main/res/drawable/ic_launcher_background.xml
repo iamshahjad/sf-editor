@@ -1,5 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#C3B1FD" />
-</shape>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Light-Lavender Diagonal Gradient Background -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#F5F0FF" android:offset="0.0" />
+                <item android:color="#DDD6FE" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper Glossy Lavender Sheen Wave -->
+    <path
+        android:fillColor="#E9D5FF"
+        android:fillAlpha="0.65"
+        android:pathData="M-9,40.5 Q31.5,13.5 76.5,4.5 L112.5,4.5 L112.5,36 Q58.5,40.5 -9,76.5 Z" />
+
+    <!-- Lower Royal Purple Wave Accent -->
+    <path android:pathData="M-4.5,91.8 Q58.5,85.5 109.8,46.8 L109.8,109.8 L-4.5,109.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="-4.5"
+                android:startY="46.8"
+                android:endX="109.8"
+                android:endY="109.8"
+                android:type="linear">
+                <item android:color="#9333EA" android:offset="0.0" />
+                <item android:color="#6D28D9" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft Lavender Glossy Wave Ribbon -->
+    <path
+        android:fillColor="#C4B5FD"
+        android:fillAlpha="0.7"
+        android:pathData="M-4.5,82.8 Q55.8,76.5 109.8,36 L109.8,50.4 Q58.5,88.2 -4.5,94.5 Z" />
+</vector>

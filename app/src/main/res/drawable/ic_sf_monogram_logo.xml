@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <!-- Clipped Soft Lavender Glossy Wave Squircle + Slanted Geometric SF Monogram -->
+    <group>
+        <clip-path android:pathData="M30,2 H90 A28,28 0 0,1 118,30 V90 A28,28 0 0,1 90,118 H30 A28,28 0 0,1 2,90 V30 A28,28 0 0,1 30,2 Z" />
+
+        <!-- Base Soft Lavender Diagonal Gradient -->
+        <path android:pathData="M2,2 H118 V118 H2 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="2"
+                    android:startY="2"
+                    android:endX="118"
+                    android:endY="118"
+                    android:type="linear">
+                    <item android:color="#F5F0FF" android:offset="0.0" />
+                    <item android:color="#DDD6FE" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Upper Soft Glossy Lavender Wave -->
+        <path
+            android:fillColor="#E9D5FF"
+            android:fillAlpha="0.65"
+            android:pathData="M-10,45 Q35,15 85,5 L125,5 L125,40 Q65,45 -10,85 Z" />
+
+        <!-- Lower Royal Purple Wave -->
+        <path android:pathData="M-5,102 Q65,95 122,52 L122,122 L-5,122 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="-5"
+                    android:startY="52"
+                    android:endX="122"
+                    android:endY="122"
+                    android:type="linear">
+                    <item android:color="#9333EA" android:offset="0.0" />
+                    <item android:color="#6D28D9" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Mid Lavender Glossy Ribbon -->
+        <path
+            android:fillColor="#C4B5FD"
+            android:fillAlpha="0.7"
+            android:pathData="M-5,92 Q62,85 122,40 L122,56 Q65,98 -5,105 Z" />
+
+        <!-- Slanted Geometric S -->
+        <path android:pathData="M30,28 H66 L60,41 H37 C32,41 30,44 30,47 C30,50 32,52 37,52 H49 C60,52 65,59 63,72 C61,85 53,92 41,92 H15 L21,79 H43 C48,79 50,76 50,72 C50,68 48,66 43,66 H31 C20,66 16,59 18,46 C20,34 25,28 30,28 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="15"
+                    android:startY="28"
+                    android:endX="66"
+                    android:endY="92"
+                    android:type="linear">
+                    <item android:color="#4C1D95" android:offset="0.0" />
+                    <item android:color="#2E1065" android:offset="0.5" />
+                    <item android:color="#5B21B6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Slanted Geometric F -->
+        <path android:pathData="M75,28 H105 L99,41 H85.5 L83,54 H99 L93,67 H80.5 L76,92 H63 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="63"
+                    android:startY="28"
+                    android:endX="105"
+                    android:endY="92"
+                    android:type="linear">
+                    <item android:color="#4C1D95" android:offset="0.0" />
+                    <item android:color="#2E1065" android:offset="0.5" />
+                    <item android:color="#5B21B6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Crisp White Squircle Rim -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeAlpha="0.9"
+        android:pathData="M30,2 H90 A28,28 0 0,1 118,30 V90 A28,28 0 0,1 90,118 H30 A28,28 0 0,1 2,90 V30 A28,28 0 0,1 30,2 Z" />
+</vector>

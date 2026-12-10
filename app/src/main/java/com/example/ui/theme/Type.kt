@@ -1,10 +1,15 @@
 package com.example.ui.theme
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.R
 
@@ -25,6 +30,38 @@ val InterFontFamily = FontFamily(
 val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium)
+)
+
+val OutfitDisplayFamily = FontFamily(
+    Font(R.font.outfit, FontWeight.Normal)
+)
+
+val SfHeadingFontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal)
+)
+
+@Composable
+fun sfHeadingColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+        BrandHeadingNavy
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+val SfWordmarkTextStyle = TextStyle(
+    fontFamily = SfHeadingFontFamily,
+    fontWeight = FontWeight.ExtraBold,
+    fontSize = 23.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.02).em
+)
+
+val SfScreenHeadingTextStyle = TextStyle(
+    fontFamily = SfHeadingFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 23.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.015).em
 )
 
 val SfEditorTypography = Typography(

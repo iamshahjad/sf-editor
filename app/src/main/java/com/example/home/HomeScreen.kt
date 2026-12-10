@@ -103,7 +103,9 @@ import com.example.ui.theme.ExamLavender200
 import com.example.ui.theme.ExamLavender400
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SfWordmarkTextStyle
 import com.example.ui.theme.TealCyan
+import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.launch
 
 private data class HomeMainAction(
@@ -252,9 +254,8 @@ fun HomeScreen(
                             SfBrandMark(sizeDp = 38)
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = SfWordmarkTextStyle,
+                                color = sfHeadingColor()
                             )
                         }
                     },

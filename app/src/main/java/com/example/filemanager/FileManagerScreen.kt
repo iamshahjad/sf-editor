@@ -77,6 +77,8 @@ import com.example.core.ui.SfDocumentRowCard
 import com.example.core.ui.SfEmptyDocumentsCard
 import com.example.core.ui.SfStatusBanner
 import com.example.security.PinUnlockDialog
+import com.example.ui.theme.SfScreenHeadingTextStyle
+import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -202,7 +204,7 @@ fun FileManagerScreen(
                     if (multiSelectMode) {
                         Text("${selectedIds.size} Selected")
                     } else {
-                        Text("Documents", style = MaterialTheme.typography.headlineSmall)
+                        Text("Documents", style = SfScreenHeadingTextStyle, color = sfHeadingColor())
                     }
                 },
                 actions = {

@@ -53,8 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.SfEditorContainer
@@ -63,7 +66,12 @@ import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfBrandMark
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
+import com.example.ui.theme.FooterCreditPrimary
+import com.example.ui.theme.FooterCreditSecondary
+import com.example.ui.theme.SfScreenHeadingTextStyle
+import com.example.ui.theme.SfWordmarkTextStyle
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -93,7 +101,7 @@ fun SettingsScreen(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
-                title = { Text("Settings & Privacy", style = MaterialTheme.typography.headlineSmall) }
+                title = { Text("Settings & Privacy", style = SfScreenHeadingTextStyle, color = sfHeadingColor()) }
             )
         }
     ) { padding ->
@@ -121,7 +129,7 @@ fun SettingsScreen(
                         SfBrandMark(sizeDp = 52)
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("About SF Editor", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Text("SF Editor • v1.0", style = MaterialTheme.typography.titleLarge)
+                            Text("SF Editor • v1.0", style = SfWordmarkTextStyle, color = sfHeadingColor())
                             Text(
                                 stringResource(R.string.app_tagline),
                                 style = MaterialTheme.typography.bodySmall,
@@ -314,7 +322,30 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            // Minimal Developer Credit Footer (20dp top margin from card, 24dp bottom padding above nav bar)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 8.dp)
+                    .testTag("settings_developer_footer"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_footer_version),
+                    color = FooterCreditPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.settings_footer_developer),
+                    color = FooterCreditSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 

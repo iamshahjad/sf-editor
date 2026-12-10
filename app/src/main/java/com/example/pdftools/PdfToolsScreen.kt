@@ -87,7 +87,9 @@ import com.example.ui.theme.Cobalt600
 import com.example.ui.theme.CrimsonRed
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.IndigoAccent
+import com.example.ui.theme.SfScreenHeadingTextStyle
 import com.example.ui.theme.TealCyan
+import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -223,7 +225,7 @@ fun PdfToolsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PDF Toolkit", style = MaterialTheme.typography.headlineSmall) }
+                title = { Text("PDF Toolkit", style = SfScreenHeadingTextStyle, color = sfHeadingColor()) }
             )
         }
     ) { padding ->

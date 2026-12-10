@@ -485,18 +485,18 @@ fun SfPasswordPromptDialog(
 
 @Composable
 fun SfBrandMark(sizeDp: Int = 36) {
-    val cornerRadius = (sizeDp * 0.26f).dp
+    val cornerRadius = (sizeDp * 0.24f).dp
     Surface(
         shape = RoundedCornerShape(cornerRadius),
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 3.dp,
+        color = Color.Transparent,
         modifier = Modifier.size(sizeDp.dp)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_sf_logo_lavender_1796913723236),
+            painter = painterResource(id = R.drawable.ic_sf_monogram_logo),
             contentDescription = "SF Editor Official Logo",
             modifier = Modifier.size(sizeDp.dp),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Fit
         )
     }
 }
