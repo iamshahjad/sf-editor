@@ -1,0 +1,468 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.ai.AiAssistantScreen
+import com.example.core.SfEditorContainer
+import com.example.core.appcheck.configureAppCheck
+import com.example.core.preferences.AppSettingsState
+import com.example.core.ui.SfBrandMark
+import com.example.examanalyzer.ExamAnalyzerScreen
+import com.example.examtools.ExamImageStudioScreen
+import com.example.examtools.ExamImageToolType
+import com.example.filemanager.FileManagerScreen
+import com.example.home.HomeScreen
+import com.example.ocr.OcrScreen
+import com.example.pdfeditor.EditorTool
+import com.example.pdfeditor.PdfEditorScreen
+import com.example.pdfreader.PdfReaderScreen
+import com.example.pdftools.PdfToolId
+import com.example.pdftools.PdfToolsScreen
+import com.example.scanner.ScannerScreen
+import com.example.security.FullScreenAppLockOverlay
+import com.example.settings.SettingsScreen
+import com.example.ui.theme.SfEditorTheme
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
+
+object SfRoutes {
+    const val HOME = "home"
+    const val TOOLS = "tools"
+    const val TOOLS_WITH_ARG = "tools?tool={tool}"
+    const val DOCUMENTS = "documents"
+    const val DOCUMENTS_SEARCH = "documents?search={search}"
+    const val SETTINGS = "settings"
+    const val SCANNER = "scanner"
+    const val READER = "reader/{docId}"
+    const val EDITOR = "editor/{docId}?sign={sign}"
+    const val OCR = "ocr"
+    const val AI = "ai?docId={docId}"
+    const val EXAM_ANALYZER = "exam_analyzer"
+    const val EXAM_IMAGE_TOOL = "exam_image_tool/{tool}"
+
+    fun reader(docId: Long) = "reader/$docId"
+    fun editor(docId: Long, openSign: Boolean = false) = "editor/$docId?sign=$openSign"
+    fun tools(tool: PdfToolId? = null) = if (tool != null) "tools?tool=${tool.name}" else "tools?tool="
+    fun documents(focusSearch: Boolean = false) = "documents?search=$focusSearch"
+    fun ai(docId: Long = -1L) = "ai?docId=$docId"
+    fun examImageTool(tool: ExamImageToolType) = "exam_image_tool/${tool.name}"
+}
+
+private data class TopLevelTab(
+    val baseRoute: String,
+    val navRoute: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1 (MANDATORY): Configure Firebase App Check with launch intent before any UI or ViewModels
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        val container = SfEditorContainer.getInstance(applicationContext)
+
+        setContent {
+            val settings by container.preferences.settingsFlow
+                .collectAsStateWithLifecycle(initialValue = AppSettingsState())
+
+            var isUnlocked by remember { mutableStateOf(false) }
+            var showBrandSplash by remember { mutableStateOf(true) }
+
+            LaunchedEffect(Unit) {
+                delay(550L)
+                showBrandSplash = false
+            }
+
+            LaunchedEffect(settings.isPinLockEnabled) {
+                if (!settings.isPinLockEnabled || !container.pinBiometricManager.hasPinConfigured()) {
+                    isUnlocked = true
+                }
+            }
+
+            val isDarkActive = when (settings.themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+
+            val view = LocalView.current
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !isDarkActive
+                controller.isAppearanceLightNavigationBars = !isDarkActive
+            }
+
+            SfEditorTheme(themeMode = settings.themeMode) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (settings.isPinLockEnabled && container.pinBiometricManager.hasPinConfigured() && !isUnlocked) {
+                        FullScreenAppLockOverlay(
+                            pinManager = container.pinBiometricManager,
+                            biometricEnabled = settings.isBiometricEnabled,
+                            onUnlocked = { isUnlocked = true }
+                        )
+                    } else {
+                        SfEditorRootShell(container = container)
+                    }
+
+                    AnimatedVisibility(
+                        visible = showBrandSplash,
+                        exit = fadeOut(animationSpec = tween(durationMillis = 280))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                SfBrandMark(sizeDp = 96)
+                                Spacer(Modifier.height(18.dp))
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.app_tagline),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SfEditorRootShell(container: SfEditorContainer) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route.orEmpty()
+
+    val tabs = remember {
+        listOf(
+            TopLevelTab(SfRoutes.HOME, SfRoutes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+            TopLevelTab(SfRoutes.TOOLS, SfRoutes.tools(null), "Tools", Icons.Filled.Build, Icons.Outlined.Build, "nav_tools"),
+            TopLevelTab(SfRoutes.DOCUMENTS, SfRoutes.documents(false), "Documents", Icons.Filled.Folder, Icons.Outlined.Folder, "nav_documents"),
+            TopLevelTab(SfRoutes.SETTINGS, SfRoutes.SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+        )
+    }
+
+    val showChrome = currentRoute.startsWith(SfRoutes.HOME) ||
+        currentRoute.startsWith(SfRoutes.TOOLS) ||
+        currentRoute.startsWith(SfRoutes.DOCUMENTS) ||
+        currentRoute.startsWith(SfRoutes.SETTINGS)
+
+    fun navigateTopTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 680.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (showChrome && !useNavRail) {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentRoute.startsWith(tab.baseRoute)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopTab(tab.navRoute) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.tertiary,
+                                        selectedTextColor = MaterialTheme.colorScheme.tertiary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showChrome && useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = currentRoute.startsWith(tab.baseRoute)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopTab(tab.navRoute) },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.tertiary,
+                                    selectedTextColor = MaterialTheme.colorScheme.tertiary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = SfRoutes.HOME
+                    ) {
+                        composable(SfRoutes.HOME) {
+                            HomeScreen(
+                                container = container,
+                                onOpenScanner = { navController.navigate(SfRoutes.SCANNER) },
+                                onOpenReader = { id -> navController.navigate(SfRoutes.reader(id)) },
+                                onOpenEditor = { id, sign -> navController.navigate(SfRoutes.editor(id, sign)) },
+                                onOpenTool = { tool -> navController.navigate(SfRoutes.tools(tool)) },
+                                onOpenOcr = { navController.navigate(SfRoutes.OCR) },
+                                onOpenAi = { navController.navigate(SfRoutes.ai()) },
+                                onOpenExamAnalyzer = { navController.navigate(SfRoutes.EXAM_ANALYZER) },
+                                onOpenExamImageTool = { tool -> navController.navigate(SfRoutes.examImageTool(tool)) },
+                                onOpenSearch = { navController.navigate(SfRoutes.documents(focusSearch = true)) },
+                                onOpenSettings = { navigateTopTab(SfRoutes.SETTINGS) },
+                                onOpenAllDocuments = { navigateTopTab(SfRoutes.documents(false)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.TOOLS_WITH_ARG,
+                            arguments = listOf(navArgument("tool") { type = NavType.StringType; defaultValue = "" })
+                        ) { entry ->
+                            val toolName = entry.arguments?.getString("tool").orEmpty()
+                            val preselected = runCatching { PdfToolId.valueOf(toolName) }.getOrNull()
+                            PdfToolsScreen(
+                                container = container,
+                                initialTool = preselected,
+                                onOpenDocument = { id -> navController.navigate(SfRoutes.reader(id)) },
+                                onOpenOcr = { navController.navigate(SfRoutes.OCR) },
+                                onOpenAi = { navController.navigate(SfRoutes.ai()) },
+                                onOpenScanner = { navController.navigate(SfRoutes.SCANNER) },
+                                onOpenEditorForDoc = { id, sign -> navController.navigate(SfRoutes.editor(id, sign)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.DOCUMENTS_SEARCH,
+                            arguments = listOf(navArgument("search") { type = NavType.BoolType; defaultValue = false })
+                        ) { entry ->
+                            val focusSearch = entry.arguments?.getBoolean("search") ?: false
+                            FileManagerScreen(
+                                container = container,
+                                initialFocusSearch = focusSearch,
+                                onOpenReader = { id -> navController.navigate(SfRoutes.reader(id)) },
+                                onOpenEditor = { id -> navController.navigate(SfRoutes.editor(id, false)) },
+                                onOpenScanner = { navController.navigate(SfRoutes.SCANNER) },
+                                onOpenAi = { id -> navController.navigate(SfRoutes.ai(id)) }
+                            )
+                        }
+
+                        composable(SfRoutes.SETTINGS) {
+                            SettingsScreen(
+                                container = container,
+                                onOpenAiAssistant = { navController.navigate(SfRoutes.ai()) }
+                            )
+                        }
+
+                        composable(SfRoutes.SCANNER) {
+                            ScannerScreen(
+                                container = container,
+                                onNavigateBack = { navController.popBackStack() },
+                                onOpenDocument = { id ->
+                                    navController.navigate(SfRoutes.reader(id)) {
+                                        popUpTo(SfRoutes.SCANNER) { inclusive = true }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.READER,
+                            arguments = listOf(navArgument("docId") { type = NavType.LongType })
+                        ) { entry ->
+                            val docId = entry.arguments?.getLong("docId") ?: -1L
+                            PdfReaderScreen(
+                                documentId = docId,
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onOpenEditor = { id -> navController.navigate(SfRoutes.editor(id, false)) },
+                                onOpenAiAssistant = { id -> navController.navigate(SfRoutes.ai(id)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.EDITOR,
+                            arguments = listOf(
+                                navArgument("docId") { type = NavType.LongType },
+                                navArgument("sign") { type = NavType.BoolType; defaultValue = false }
+                            )
+                        ) { entry ->
+                            val docId = entry.arguments?.getLong("docId") ?: -1L
+                            val openSign = entry.arguments?.getBoolean("sign") ?: false
+                            PdfEditorScreen(
+                                documentId = docId,
+                                initialTool = if (openSign) EditorTool.SIGNATURE else EditorTool.SELECT,
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onSavedOpenReader = { savedId ->
+                                    navController.navigate(SfRoutes.reader(savedId)) {
+                                        popUpTo(SfRoutes.EDITOR) { inclusive = true }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(SfRoutes.OCR) {
+                            OcrScreen(
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onOpenDocument = { id -> navController.navigate(SfRoutes.reader(id)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.AI,
+                            arguments = listOf(navArgument("docId") { type = NavType.LongType; defaultValue = -1L })
+                        ) { entry ->
+                            val docId = entry.arguments?.getLong("docId") ?: -1L
+                            AiAssistantScreen(
+                                initialDocumentId = docId.takeIf { it > 0L },
+                                container = container,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(SfRoutes.EXAM_ANALYZER) {
+                            ExamAnalyzerScreen(
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onOpenPdfReader = { docId -> navController.navigate(SfRoutes.reader(docId)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.EXAM_IMAGE_TOOL,
+                            arguments = listOf(navArgument("tool") { type = NavType.StringType })
+                        ) { entry ->
+                            val rawTool = entry.arguments?.getString("tool").orEmpty()
+                            val toolType = runCatching { ExamImageToolType.valueOf(rawTool) }
+                                .getOrDefault(ExamImageToolType.PHOTO_RESIZER)
+                            ExamImageStudioScreen(
+                                toolType = toolType,
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onOpenPdfReader = { docId -> navController.navigate(SfRoutes.reader(docId)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SF Editor",
+  "description": "Scan. Edit. Sign. Convert. All in One. Offline-first Android document scanner, PDF reader, PDF editor, complete PDF toolkit, on-device OCR, local file manager, security vault, and optional AI document assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

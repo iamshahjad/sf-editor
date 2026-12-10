@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">SF Editor</string>
+    <string name="app_tagline">Scan. Edit. Sign. Convert. All in One.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_documents">Documents</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_scan_document">Scan Document</string>
+    <string name="action_edit_pdf">Edit PDF</string>
+    <string name="action_view_pdf">View PDF</string>
+    <string name="action_merge_pdf">Merge PDF</string>
+    <string name="action_compress_pdf">Compress PDF</string>
+    <string name="action_convert_pdf">Convert PDF</string>
+    <string name="action_sign_pdf">Sign PDF</string>
+    <string name="action_ocr_scanner">OCR Scanner</string>
+    <string name="section_recent_documents">Recent Documents</string>
+    <string name="section_favorite_documents">Favorite Documents</string>
+    <string name="section_quick_tools">Quick Tools</string>
+    <string name="empty_documents_title">No documents yet</string>
+    <string name="empty_documents_subtitle">Scan a paper document or import a PDF from your device to get started offline.</string>
+    <string name="privacy_offline_badge">100% Offline • Local Storage</string>
+    <string name="ai_privacy_disclosure">Online AI Assistant is completely optional. Only the document text you explicitly select is sent to Gemini via Firebase AI Logic. No files are uploaded automatically.</string>
+    <string name="signature_legal_notice">Electronic signatures created here are visual/image-based signatures embedded into the PDF, distinct from certificate-backed PKI digital signatures.</string>
+</resources>

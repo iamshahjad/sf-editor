@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sf_background">#FFF8F7FC</color>
+    <color name="sf_surface">#FFFFFFFF</color>
+    <color name="sf_primary">#FF8B5CF6</color>
+    <color name="sf_secondary">#FFC4B5FD</color>
+    <color name="sf_deep_purple">#FF6D28D9</color>
+    <color name="sf_text_primary">#FF25213A</color>
+    <color name="sf_text_secondary">#FF77718A</color>
+    <color name="sf_border">#FFE9E4F5</color>
+    <color name="sf_success">#FF16A34A</color>
+    <color name="sf_error">#FFDC2626</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
