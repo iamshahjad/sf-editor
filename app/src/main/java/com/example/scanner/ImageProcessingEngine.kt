@@ -8,6 +8,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
+import android.os.Build
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -25,11 +26,42 @@ import kotlin.math.roundToInt
 
 enum class ScanFilterType(val label: String) {
     ORIGINAL("Original"),
-    COLOR_ENHANCED("Color Enhance"),
+    COLOR_ENHANCED("Magic Color"),
+    BLACK_AND_WHITE("B&W Document"),
     GRAYSCALE("Grayscale"),
-    BLACK_AND_WHITE("B&W Crisp"),
+    HIGH_CONTRAST("High Contrast"),
     SHADOW_REMOVAL("No Shadow"),
-    BACKGROUND_CLEANUP("Clean Paper")
+    BACKGROUND_CLEANUP("Clean Paper");
+
+    companion object {
+        val quickToolbarFilters: List<ScanFilterType> = listOf(
+            ORIGINAL,
+            COLOR_ENHANCED,
+            BLACK_AND_WHITE,
+            GRAYSCALE,
+            HIGH_CONTRAST
+        )
+    }
+}
+
+enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
+    PDF("PDF", "pdf", "application/pdf"),
+    JPG("JPG", "jpg", "image/jpeg"),
+    JPEG("JPEG", "jpeg", "image/jpeg"),
+    PNG("PNG", "png", "image/png"),
+    WEBP("WEBP", "webp", "image/webp")
+}
+
+enum class ExportQuality(
+    val label: String,
+    val subtitle: String,
+    val compressQuality: Int,
+    val pdfQuality: Float,
+    val maxDimension: Int
+) {
+    HIGH("High", "Sharp print & archival clarity", 95, 0.94f, 2000),
+    MEDIUM("Medium", "Balanced quality & file size", 82, 0.80f, 1500),
+    COMPRESSED("Compressed", "Compact size for quick sharing", 60, 0.62f, 1100)
 }
 
 enum class ScanMode(val label: String, val hint: String) {
@@ -61,88 +93,12 @@ data class ImageAdjustments(
 object ImageProcessingEngine {
 
     /**
-     * Automatic document boundary detector using Sobel edge energy & extreme-corner projection.
-     * Runs fast on a 256px working buffer on Dispatchers.Default.
+     * Automatic document boundary detector using Gaussian blur, Canny/Sobel edges,
+     * convex hull + Douglas-Peucker (approxPolyDP) quadrilateral approximation.
+     * Falls back to a neat 6% inset rectangle if no clear edges are found.
      */
     suspend fun detectDocumentQuad(bitmap: Bitmap): DocumentQuad = withContext(Dispatchers.Default) {
-        val targetW = 240
-        val scale = targetW.toFloat() / max(1, bitmap.width)
-        val targetH = max(60, (bitmap.height * scale).roundToInt())
-        val small = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-        val pixels = IntArray(targetW * targetH)
-        small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-        if (small != bitmap) small.recycle()
-
-        val gray = IntArray(targetW * targetH)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            gray[i] = ((Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000)
-        }
-
-        // Compute Sobel gradient magnitude
-        val edgePoints = ArrayList<Pair<Int, Int>>(1024)
-        var maxMag = 1
-        val mag = IntArray(targetW * targetH)
-        for (y in 1 until targetH - 1) {
-            for (x in 1 until targetW - 1) {
-                val gx = -gray[(y - 1) * targetW + (x - 1)] + gray[(y - 1) * targetW + (x + 1)] -
-                    2 * gray[y * targetW + (x - 1)] + 2 * gray[y * targetW + (x + 1)] -
-                    gray[(y + 1) * targetW + (x - 1)] + gray[(y + 1) * targetW + (x + 1)]
-                val gy = -gray[(y - 1) * targetW + (x - 1)] - 2 * gray[(y - 1) * targetW + x] - gray[(y - 1) * targetW + (x + 1)] +
-                    gray[(y + 1) * targetW + (x - 1)] + 2 * gray[(y + 1) * targetW + x] + gray[(y + 1) * targetW + (x + 1)]
-                val m = abs(gx) + abs(gy)
-                mag[y * targetW + x] = m
-                if (m > maxMag) maxMag = m
-            }
-        }
-
-        val threshold = (maxMag * 0.28f).roundToInt().coerceAtLeast(50)
-        val marginX = (targetW * 0.03f).roundToInt()
-        val marginY = (targetH * 0.03f).roundToInt()
-        for (y in marginY until targetH - marginY) {
-            for (x in marginX until targetW - marginX) {
-                if (mag[y * targetW + x] >= threshold) {
-                    edgePoints.add(x to y)
-                }
-            }
-        }
-
-        if (edgePoints.size < 40) {
-            return@withContext DocumentQuad()
-        }
-
-        // Find extreme corners via diagonal projections: min(x+y), max(x-y), max(x+y), min(x-y)
-        var tl = edgePoints.first()
-        var tr = edgePoints.first()
-        var br = edgePoints.first()
-        var bl = edgePoints.first()
-        var minSum = Int.MAX_VALUE
-        var maxSum = Int.MIN_VALUE
-        var maxDiff = Int.MIN_VALUE
-        var minDiff = Int.MAX_VALUE
-
-        for (pt in edgePoints) {
-            val sum = pt.first + pt.second
-            val diff = pt.first - pt.second
-            if (sum < minSum) { minSum = sum; tl = pt }
-            if (sum > maxSum) { maxSum = sum; br = pt }
-            if (diff > maxDiff) { maxDiff = diff; tr = pt }
-            if (diff < minDiff) { minDiff = diff; bl = pt }
-        }
-
-        val nTl = PointF((tl.first.toFloat() / targetW).coerceIn(0.02f, 0.45f), (tl.second.toFloat() / targetH).coerceIn(0.02f, 0.45f))
-        val nTr = PointF((tr.first.toFloat() / targetW).coerceIn(0.55f, 0.98f), (tr.second.toFloat() / targetH).coerceIn(0.02f, 0.45f))
-        val nBr = PointF((br.first.toFloat() / targetW).coerceIn(0.55f, 0.98f), (br.second.toFloat() / targetH).coerceIn(0.55f, 0.98f))
-        val nBl = PointF((bl.first.toFloat() / targetW).coerceIn(0.02f, 0.45f), (bl.second.toFloat() / targetH).coerceIn(0.55f, 0.98f))
-
-        // Validate minimum sensible area (> 20% of image)
-        val widthApprox = ((nTr.x - nTl.x) + (nBr.x - nBl.x)) * 0.5f
-        val heightApprox = ((nBl.y - nTl.y) + (nBr.y - nTr.y)) * 0.5f
-        if (widthApprox < 0.35f || heightApprox < 0.35f) {
-            DocumentQuad()
-        } else {
-            DocumentQuad(nTl, nTr, nBr, nBl)
-        }
+        DocumentDetector.detectQuadFromBitmap(bitmap)
     }
 
     /**
@@ -165,11 +121,12 @@ object ImageProcessingEngine {
     fun applyPerspectiveCrop(source: Bitmap, quad: DocumentQuad): Bitmap {
         val w = source.width.toFloat()
         val h = source.height.toFloat()
+        val ordered = DocumentDetector.orderCorners(quad.asList())
         val srcPts = floatArrayOf(
-            quad.topLeft.x * w, quad.topLeft.y * h,
-            quad.topRight.x * w, quad.topRight.y * h,
-            quad.bottomRight.x * w, quad.bottomRight.y * h,
-            quad.bottomLeft.x * w, quad.bottomLeft.y * h
+            ordered[0].x * w, ordered[0].y * h,
+            ordered[1].x * w, ordered[1].y * h,
+            ordered[2].x * w, ordered[2].y * h,
+            ordered[3].x * w, ordered[3].y * h
         )
         val topW = hypot((srcPts[2] - srcPts[0]).toDouble(), (srcPts[3] - srcPts[1]).toDouble())
         val botW = hypot((srcPts[4] - srcPts[6]).toDouble(), (srcPts[5] - srcPts[7]).toDouble())
@@ -195,13 +152,19 @@ object ImageProcessingEngine {
         )
 
         val matrix = Matrix()
-        matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)
+        val mapped = matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)
 
         val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(source, matrix, paint)
+        if (mapped) {
+            canvas.drawBitmap(source, matrix, paint)
+        } else {
+            val scaled = Bitmap.createScaledBitmap(source, outW, outH, true)
+            canvas.drawBitmap(scaled, 0f, 0f, paint)
+            if (scaled !== source) scaled.recycle()
+        }
         return output
     }
 
@@ -255,9 +218,10 @@ object ImageProcessingEngine {
     private fun applyFilterAndAdjustments(source: Bitmap, adj: ImageAdjustments): Bitmap {
         val base = when (adj.filter) {
             ScanFilterType.ORIGINAL -> applyColorMatrix(source, adj.brightness, adj.contrast, saturation = 1f)
-            ScanFilterType.COLOR_ENHANCED -> applyColorMatrix(source, adj.brightness + 10f, adj.contrast * 1.18f, saturation = 1.25f)
-            ScanFilterType.GRAYSCALE -> applyColorMatrix(source, adj.brightness + 6f, adj.contrast * 1.12f, saturation = 0f)
+            ScanFilterType.COLOR_ENHANCED -> applyColorMatrix(source, adj.brightness + 12f, adj.contrast * 1.22f, saturation = 1.28f)
+            ScanFilterType.GRAYSCALE -> applyColorMatrix(source, adj.brightness + 6f, adj.contrast * 1.15f, saturation = 0f)
             ScanFilterType.BLACK_AND_WHITE -> applyAdaptiveThresholdBw(source, adj.brightness)
+            ScanFilterType.HIGH_CONTRAST -> applyBackgroundCleanup(source, adj.brightness + 12f, adj.contrast * 1.45f)
             ScanFilterType.SHADOW_REMOVAL -> applyShadowRemoval(source, adj.brightness, adj.contrast)
             ScanFilterType.BACKGROUND_CLEANUP -> applyBackgroundCleanup(source, adj.brightness, adj.contrast)
         }
@@ -431,32 +395,78 @@ object ImageProcessingEngine {
             }
         }
 
+    /**
+     * Scales down [bitmap] if needed for [quality] and writes it in [format] (JPG, JPEG, PNG, or WEBP).
+     */
+    suspend fun exportBitmapToFormat(
+        bitmap: Bitmap,
+        destFile: File,
+        format: ExportFormat,
+        quality: ExportQuality = ExportQuality.HIGH
+    ) = withContext(Dispatchers.IO) {
+        val scaled = scaleDownIfNeeded(bitmap, quality.maxDimension)
+        try {
+            val compressFormat = when (format) {
+                ExportFormat.JPG, ExportFormat.JPEG, ExportFormat.PDF -> Bitmap.CompressFormat.JPEG
+                ExportFormat.PNG -> Bitmap.CompressFormat.PNG
+                ExportFormat.WEBP -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Bitmap.CompressFormat.WEBP
+                    }
+                }
+            }
+            val q = if (format == ExportFormat.PNG) 100 else quality.compressQuality
+            FileOutputStream(destFile).use { out ->
+                scaled.compress(compressFormat, q, out)
+            }
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
+    private fun scaleDownIfNeeded(source: Bitmap, maxDim: Int): Bitmap {
+        if (source.width <= maxDim && source.height <= maxDim) return source
+        val factor = maxDim.toFloat() / max(source.width, source.height)
+        val w = (source.width * factor).roundToInt().coerceAtLeast(64)
+        val h = (source.height * factor).roundToInt().coerceAtLeast(64)
+        return Bitmap.createScaledBitmap(source, w, h, true)
+    }
+
     suspend fun exportBitmapsToPdf(
         bitmaps: List<Bitmap>,
         outputPdfFile: File,
-        jpegQuality: Float = 0.88f
+        jpegQuality: Float = 0.88f,
+        maxDimension: Int = 2000
     ): Int = withContext(Dispatchers.IO) {
         require(bitmaps.isNotEmpty()) { "At least one page is required to create a PDF." }
         PDDocument().use { document ->
             for (bitmap in bitmaps) {
-                val isLandscape = bitmap.width > bitmap.height
-                val pageRect = if (isLandscape) {
-                    PDRectangle(PDRectangle.A4.height, PDRectangle.A4.width)
-                } else {
-                    PDRectangle.A4
-                }
-                val page = PDPage(pageRect)
-                document.addPage(page)
+                val prepared = scaleDownIfNeeded(bitmap, maxDimension)
+                try {
+                    val isLandscape = prepared.width > prepared.height
+                    val pageRect = if (isLandscape) {
+                        PDRectangle(PDRectangle.A4.height, PDRectangle.A4.width)
+                    } else {
+                        PDRectangle.A4
+                    }
+                    val page = PDPage(pageRect)
+                    document.addPage(page)
 
-                val pdImage = JPEGFactory.createFromImage(document, bitmap, jpegQuality)
-                val scale = min(pageRect.width / bitmap.width, pageRect.height / bitmap.height)
-                val drawW = bitmap.width * scale
-                val drawH = bitmap.height * scale
-                val offsetX = (pageRect.width - drawW) / 2f
-                val offsetY = (pageRect.height - drawH) / 2f
+                    val pdImage = JPEGFactory.createFromImage(document, prepared, jpegQuality)
+                    val scale = min(pageRect.width / prepared.width, pageRect.height / prepared.height)
+                    val drawW = prepared.width * scale
+                    val drawH = prepared.height * scale
+                    val offsetX = (pageRect.width - drawW) / 2f
+                    val offsetY = (pageRect.height - drawH) / 2f
 
-                PDPageContentStream(document, page).use { stream ->
-                    stream.drawImage(pdImage, offsetX, offsetY, drawW, drawH)
+                    PDPageContentStream(document, page).use { stream ->
+                        stream.drawImage(pdImage, offsetX, offsetY, drawW, drawH)
+                    }
+                } finally {
+                    if (prepared !== bitmap) prepared.recycle()
                 }
             }
             document.save(outputPdfFile)

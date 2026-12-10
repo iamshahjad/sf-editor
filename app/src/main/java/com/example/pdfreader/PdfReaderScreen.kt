@@ -4,11 +4,18 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,17 +79,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
@@ -91,6 +103,8 @@ import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfPasswordPromptDialog
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,9 +128,48 @@ fun PdfReaderScreen(
     var needsPassword by remember { mutableStateOf(false) }
 
     var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var fitWidth by remember { mutableStateOf(true) }
     var darkReadingMode by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
+
+    fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
+        if (scale <= 1.01f || size.width == 0 || size.height == 0) return Offset.Zero
+        val maxX = (size.width * (scale - 1f)) / 2f
+        val maxY = (size.height * (scale - 1f)) / 2f
+        return Offset(
+            x = offset.x.coerceIn(-maxX, maxX),
+            y = offset.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    fun animateZoomTo(targetScale: Float, focusPoint: Offset? = null) {
+        val startScale = zoomScale
+        val startOffset = panOffset
+        val clampedTarget = targetScale.coerceIn(1f, 5f)
+        val endOffset = if (clampedTarget <= 1.01f || focusPoint == null || viewportSize.width == 0) {
+            Offset.Zero
+        } else {
+            val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+            val focusFromCenter = focusPoint - center
+            val ratio = clampedTarget / startScale.coerceAtLeast(1f)
+            clampPan((startOffset - focusFromCenter) * ratio + focusFromCenter, clampedTarget, viewportSize)
+        }
+        scope.launch {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220)
+            ) { fraction, _ ->
+                zoomScale = startScale + (clampedTarget - startScale) * fraction
+                panOffset = Offset(
+                    x = startOffset.x + (endOffset.x - startOffset.x) * fraction,
+                    y = startOffset.y + (endOffset.y - startOffset.y) * fraction
+                )
+            }
+        }
+    }
     var pageRotation by remember { mutableIntStateOf(0) }
     var showThumbnails by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -373,17 +426,29 @@ fun PdfReaderScreen(
                                 }
                             }
                             item {
-                                IconButton(onClick = { zoomScale = (zoomScale - 0.25f).coerceAtLeast(0.75f) }) {
+                                IconButton(onClick = {
+                                    val next = (zoomScale - 0.5f).coerceAtLeast(1f)
+                                    zoomScale = next
+                                    panOffset = clampPan(panOffset, next, viewportSize)
+                                }) {
                                     Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
                                 }
                             }
                             item {
-                                IconButton(onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.0f) }) {
+                                IconButton(onClick = {
+                                    val next = (zoomScale + 0.5f).coerceAtMost(5.0f)
+                                    zoomScale = next
+                                    panOffset = clampPan(panOffset, next, viewportSize)
+                                }) {
                                     Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
                                 }
                             }
                             item {
-                                IconButton(onClick = { fitWidth = !fitWidth; zoomScale = 1f }) {
+                                IconButton(onClick = {
+                                    fitWidth = !fitWidth
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                }) {
                                     Icon(Icons.Filled.FitScreen, contentDescription = "Fit page / width")
                                 }
                             }
@@ -450,13 +515,79 @@ fun PdfReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .clipToBounds()
                 .background(if (darkReadingMode) Color(0xFF0B111E) else MaterialTheme.colorScheme.background)
+                .onSizeChanged { newSize ->
+                    viewportSize = newSize
+                    panOffset = clampPan(panOffset, zoomScale, newSize)
+                }
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        zoomScale = (zoomScale * zoom).coerceIn(0.75f, 3.5f)
+                    detectTapGestures(
+                        onTap = {
+                            if (fullScreen) fullScreen = false
+                        },
+                        onDoubleTap = { tapOffset ->
+                            if (zoomScale > 1.05f) {
+                                animateZoomTo(1f)
+                            } else {
+                                animateZoomTo(2.5f, tapOffset)
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount >= 2) {
+                                // Smooth 2-finger pinch zoom (1.0x..5.0x) centered around pinch focal point
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = false)
+                                val oldScale = zoomScale
+                                val newScale = (oldScale * zoomChange).coerceIn(1f, 5f)
+                                val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+                                val focusPoint = if (centroid == Offset.Unspecified) center else centroid
+                                val focusFromCenter = focusPoint - center
+                                val scaleRatio = if (oldScale > 0f) newScale / oldScale else 1f
+                                val rawOffset = (panOffset - focusFromCenter) * scaleRatio + focusFromCenter + panChange
+
+                                zoomScale = newScale
+                                panOffset = if (newScale <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    clampPan(rawOffset, newScale, viewportSize)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            } else if (pressedCount == 1 && zoomScale > 1.01f) {
+                                // Smooth 1-finger panning in all directions while zoomed in
+                                val panChange = event.calculatePan()
+                                if (panChange != Offset.Zero) {
+                                    val unclamped = panOffset + panChange
+                                    val clamped = clampPan(unclamped, zoomScale, viewportSize)
+                                    val verticalOverflow = unclamped.y - clamped.y
+                                    panOffset = clamped
+                                    if (abs(verticalOverflow) > 0.5f) {
+                                        listState.dispatchRawDelta(-verticalOverflow / zoomScale)
+                                    }
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) change.consume()
+                                    }
+                                }
+                            }
+                            // When pressedCount == 1 and zoomScale <= 1.01f, do NOT consume so LazyColumn scrolls natively
+                        } while (event.changes.any { it.pressed })
+
+                        if (zoomScale <= 1.02f) {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        }
                     }
                 }
-                .clickable { if (fullScreen) fullScreen = false }
         ) {
             when {
                 isLoading -> {
@@ -477,11 +608,17 @@ fun PdfReaderScreen(
                 pageCount > 0 -> {
                     LazyColumn(
                         state = listState,
+                        userScrollEnabled = zoomScale <= 1.01f,
                         contentPadding = PaddingValues(vertical = 12.dp, horizontal = if (fitWidth) 8.dp else 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale)
+                            .graphicsLayer {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            }
                     ) {
                         items(pageCount) { index ->
                             PdfPageItem(
@@ -490,6 +627,30 @@ fun PdfReaderScreen(
                                 pageCount = pageCount,
                                 rotationDeg = pageRotation,
                                 colorFilter = if (darkReadingMode) darkInvertFilter else null
+                            )
+                        }
+                    }
+
+                    // Zoom level indicator pill with tap-to-reset when zoomed in
+                    AnimatedVisibility(
+                        visible = zoomScale > 1.02f,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.Black.copy(alpha = 0.68f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { animateZoomTo(1f) }
+                                .testTag("reader_zoom_reset_pill")
+                        ) {
+                            Text(
+                                text = "${(zoomScale * 100).roundToInt()}% • Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -582,7 +743,7 @@ private fun PdfPageItem(
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(pageIndex) {
-        bitmap = engine.renderPage(pageIndex, targetWidthPx = 1150)
+        bitmap = engine.renderPage(pageIndex, targetWidthPx = 1450)
     }
 
     Surface(
