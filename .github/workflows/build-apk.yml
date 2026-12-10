@@ -10,25 +10,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
-      - name: Generate wrapper if missing and build APK
-        run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
-          elif command -v gradle >/dev/null 2>&1; then
-            gradle wrapper --gradle-version 8.7 || true
-            if [ -f "./gradlew" ]; then
-              chmod +x gradlew
-              ./gradlew assembleDebug --stacktrace
-            else
-              gradle assembleDebug --stacktrace
-            fi
-          else
-            echo "Gradle CLI and gradlew both missing in repository"
-            exit 1
-          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 'current'
+      - name: Build Debug APK
+        run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: SF-Editor-APK
