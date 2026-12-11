@@ -13,6 +13,14 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Package visibility query to accurately check current default PDF viewer on Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

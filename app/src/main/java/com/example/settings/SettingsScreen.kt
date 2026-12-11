@@ -1,46 +1,57 @@
 package com.example.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.SettingsBrightness
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,9 +60,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,23 +88,31 @@ import com.example.core.ui.SfStatusBanner
 import com.example.security.BiometricAvailability
 import com.example.security.PinUnlockDialog
 import com.example.security.findFragmentActivity
-import com.example.ui.theme.FooterCreditPrimary
-import com.example.ui.theme.FooterCreditSecondary
-import com.example.ui.theme.SfScreenHeadingTextStyle
-import com.example.ui.theme.SfWordmarkTextStyle
+import com.example.ui.theme.ActiveGreenText
+import com.example.ui.theme.BrandDarkBorder
+import com.example.ui.theme.BrandDarkSurfaceVariant
+import com.example.ui.theme.BrandDarkTextSecondary
+import com.example.ui.theme.BrandSuccessDark
+import com.example.ui.theme.EmeraldSoft
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SecurityActionPurple
+import com.example.ui.theme.SlateSubtitle
+import com.example.ui.theme.SoftLavenderCardBg
+import com.example.ui.theme.SoftLavenderCardBorder
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     container: SfEditorContainer,
-    onOpenAiAssistant: () -> Unit
+    onOpenAiAssistant: () -> Unit,
+    onOpenPrivacyTerms: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettingsState())
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     var tempSizeBytes by remember { mutableLongStateOf(0L) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
@@ -97,6 +121,9 @@ fun SettingsScreen(
     var showClearCacheConfirm by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var aboutExpanded by remember { mutableStateOf(false) }
+    var openSourceExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         tempSizeBytes = container.fileManager.getTempCacheSizeBytes()
@@ -136,286 +163,596 @@ fun SettingsScreen(
         )
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = { Text("Settings & Privacy", style = SfScreenHeadingTextStyle, color = sfHeadingColor()) }
+    val subtitleColor = if (isDark) BrandDarkTextSecondary else SlateSubtitle
+    val greenBg = if (isDark) BrandSuccessDark.copy(alpha = 0.18f) else EmeraldSoft
+    val greenFg = if (isDark) BrandSuccessDark else ActiveGreenText
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Compact Header ("Settings & Privacy", 22sp, Bold, #110E2E, tight 12dp vertical padding)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp)
+        ) {
+            Text(
+                text = "Settings & Privacy",
+                fontSize = 22.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                color = sfHeadingColor()
             )
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            errorMessage?.let {
-                SfStatusBanner(message = it, isError = true, onDismiss = { errorMessage = null })
+
+        errorMessage?.let {
+            SfStatusBanner(message = it, isError = true, onDismiss = { errorMessage = null })
+        }
+        statusMessage?.let {
+            SfStatusBanner(message = it, isError = false, onDismiss = { statusMessage = null })
+        }
+
+        // Top Compact "Set as Default PDF App" Lavender Banner
+        DefaultPdfAppCard()
+
+        // CARD 1 — Appearance (Compact inline 3-segment Light | Dark | System pill selector)
+        CompactSettingsCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Palette,
+                    contentDescription = "Color Theme"
+                )
+                Text(
+                    text = "Color Theme",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = sfHeadingColor(),
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactThemeSegmentedPill(
+                    selectedMode = settings.themeMode,
+                    isDark = isDark,
+                    onSelectMode = { mode ->
+                        scope.launch { container.preferences.setThemeMode(mode) }
+                    }
+                )
             }
-            statusMessage?.let {
-                SfStatusBanner(message = it, isError = false, onDismiss = { statusMessage = null })
+        }
+
+        // CARD 2 — Security & Local Storage (4 Compact Rows Inside 1 Card)
+        CompactSettingsCard {
+            // Row 1: App PIN Lock
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Lock,
+                    contentDescription = "App PIN Lock"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "App PIN Lock",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "4–8 digit PIN on launch & Private Vault",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = settings.isPinLockEnabled,
+                    onCheckedChange = { enable ->
+                        errorMessage = null
+                        if (enable) {
+                            pendingBiometricAfterPin = false
+                            showPinSetupDialog = true
+                        } else {
+                            if (container.pinBiometricManager.hasPinConfigured()) {
+                                showDisablePinVerifyDialog = true
+                            } else {
+                                scope.launch {
+                                    container.pinBiometricManager.clearPin()
+                                    container.preferences.setPinLockEnabled(false)
+                                    container.preferences.setBiometricEnabled(false)
+                                    statusMessage = "App PIN lock disabled"
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_pin_switch")
+                )
             }
 
-            // About & Official Brand Guarantee Card
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            if (settings.isPinLockEnabled) {
+                CompactRowDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable {
+                            pendingBiometricAfterPin = false
+                            showPinSetupDialog = true
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_change_pin_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsRowIconBadge(
+                        icon = Icons.Filled.Key,
+                        contentDescription = "Change Security PIN"
+                    )
+                    Text(
+                        text = "Change Security PIN",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = subtitleColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            CompactRowDivider()
+
+            // Row 2: Biometric Unlock
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SfBrandMark(sizeDp = 52)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("About SF Editor", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Text("SF Editor • v1.0", style = SfWordmarkTextStyle, color = sfHeadingColor())
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Fingerprint,
+                    contentDescription = "Biometric Unlock"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Biometric Unlock",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (biometricAvailable) {
+                            "Use fingerprint or face unlock"
+                        } else {
+                            "No biometric hardware enrolled"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = settings.isBiometricEnabled,
+                    onCheckedChange = { enabled ->
+                        errorMessage = null
+                        if (enabled) {
+                            val availability = container.pinBiometricManager.getBiometricAvailability()
+                            if (availability != BiometricAvailability.AVAILABLE) {
+                                errorMessage = container.pinBiometricManager.biometricUnavailableMessage()
+                            } else if (!settings.isPinLockEnabled || !container.pinBiometricManager.hasPinConfigured()) {
+                                pendingBiometricAfterPin = true
+                                showPinSetupDialog = true
+                            } else {
+                                promptBiometricVerificationToEnable()
+                            }
+                        } else {
+                            scope.launch {
+                                container.preferences.setBiometricEnabled(false)
+                                statusMessage = "Biometric unlock disabled"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_biometric_switch")
+                )
+            }
+
+            CompactRowDivider()
+
+            // Row 3: Android Keystore Encryption
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Shield,
+                    contentDescription = "Android Keystore Encryption"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Android Keystore Encryption",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Private Vault documents",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = greenBg
+                ) {
+                    Text(
+                        text = "AES-256-GCM",
+                        color = greenFg,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            CompactRowDivider()
+
+            // Row 4: Clear Temporary Files
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.CleaningServices,
+                    contentDescription = "Clear Temporary Files"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Clear Temporary Files",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = DocumentFileManager.formatFileSize(tempSizeBytes),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showClearCacheConfirm = true },
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("settings_clear_cache_btn")
+                ) {
+                    Text(
+                        text = "Clear",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // CARD 3 — Optional Online AI (2 Compact Rows Inside 1 Card)
+        CompactSettingsCard {
+            // Row 1: Online AI Document Assistant Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.AutoAwesome,
+                    contentDescription = "Online AI Document Assistant"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Online AI Document Assistant",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Optional Gemini text actions",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = settings.isAiFeatureEnabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.preferences.setAiEnabled(enabled, if (enabled) true else null) }
+                    },
+                    modifier = Modifier.testTag("settings_ai_switch")
+                )
+            }
+
+            CompactRowDivider()
+
+            // Row 2: Open AI Assistant Workspace
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onOpenAiAssistant)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_open_ai_workspace_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Open AI Assistant Workspace",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open AI Assistant Workspace",
+                    tint = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // CARD 4 — About, Legal & Open-Source (3 Compact Rows Inside 1 Card — Zero Content Removed)
+        CompactSettingsCard {
+            // Row 1: Privacy Policy & Terms
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable(onClick = onOpenPrivacyTerms)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_privacy_terms_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.VerifiedUser,
+                    contentDescription = "Privacy Policy and Terms"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Privacy Policy & Terms",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Offline privacy guarantee, permissions & terms",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open Privacy Policy and Terms",
+                    tint = subtitleColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            CompactRowDivider()
+
+            // Row 2: About SF Editor • v1.0 (Expandable Accordion — Default Collapsed)
+            val aboutArrowRotation by animateFloatAsState(
+                targetValue = if (aboutExpanded) 180f else 0f,
+                animationSpec = tween(220),
+                label = "about_arrow_rotation"
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable { aboutExpanded = !aboutExpanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_about_accordion_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SfBrandMark(sizeDp = 34)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "About SF Editor • v1.0",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = sfHeadingColor(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = greenBg
+                        ) {
                             Text(
-                                stringResource(R.string.app_tagline),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Offline-First",
+                                color = greenFg,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
-                    SfPrivacyPill(text = "Free Forever • No Subscriptions • Offline-First")
-                    Text(
-                        "All scanning, PDF reading, PDF editing, PDF tools, OCR, Exam Response Sheet Analyzer, Photo/Signature Resizers, and Keystore vault encryption run 100% locally on your Android device.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (aboutExpanded) "Collapse About SF Editor" else "Expand About SF Editor",
+                        tint = subtitleColor,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(aboutArrowRotation)
                     )
                 }
-            }
 
-            // Appearance Theme Selector (Light / Dark / System Default)
-            SettingsSectionCard(title = "Appearance") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Color Theme", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Premium Lavender & White is the default theme. Your selection is remembered automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                AnimatedVisibility(
+                    visible = aboutExpanded,
+                    enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                    exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(150))
                 ) {
-                    val themeOptions = listOf(
-                        Triple(ThemeMode.LIGHT, "Light", Icons.Filled.LightMode),
-                        Triple(ThemeMode.DARK, "Dark", Icons.Filled.DarkMode),
-                        Triple(ThemeMode.SYSTEM, "System Default", Icons.Filled.SettingsBrightness)
-                    )
-                    themeOptions.forEach { (mode, label, icon) ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { scope.launch { container.preferences.setThemeMode(mode) } },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("settings_theme_${mode.name.lowercase()}")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.app_tagline),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = sfHeadingColor()
+                        )
+                        SfPrivacyPill(text = "Free Forever • No Subscriptions • Offline-First")
+                        Text(
+                            text = "All scanning, PDF reading, PDF editing, PDF tools, OCR, Exam Response Sheet Analyzer, Photo/Signature Resizers, and Keystore vault encryption run 100% locally on your Android device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleColor,
+                            lineHeight = 18.sp
                         )
                     }
                 }
             }
 
-            // Security & Privacy Controls
-            SettingsSectionCard(title = "Security & Local Storage") {
+            CompactRowDivider()
+
+            // Row 3: Open-Source Technology (Expandable Accordion — Default Collapsed)
+            val ossArrowRotation by animateFloatAsState(
+                targetValue = if (openSourceExpanded) 180f else 0f,
+                animationSpec = tween(220),
+                label = "oss_arrow_rotation"
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text("App PIN Lock", style = MaterialTheme.typography.titleMedium)
-                            Text("Require a 4–8 digit PIN on launch & for Private Vault", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Switch(
-                        checked = settings.isPinLockEnabled,
-                        onCheckedChange = { enable ->
-                            errorMessage = null
-                            if (enable) {
-                                pendingBiometricAfterPin = false
-                                showPinSetupDialog = true
-                            } else {
-                                if (container.pinBiometricManager.hasPinConfigured()) {
-                                    showDisablePinVerifyDialog = true
-                                } else {
-                                    scope.launch {
-                                        container.pinBiometricManager.clearPin()
-                                        container.preferences.setPinLockEnabled(false)
-                                        container.preferences.setBiometricEnabled(false)
-                                        statusMessage = "App PIN lock disabled"
-                                    }
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("settings_pin_switch")
-                    )
-                }
-
-                if (settings.isPinLockEnabled) {
-                    OutlinedButton(
-                        onClick = {
-                            pendingBiometricAfterPin = false
-                            showPinSetupDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Change Security PIN")
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text("Biometric Unlock", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (biometricAvailable) "Use fingerprint or face unlock with PIN fallback" else "No biometric hardware enrolled on this device",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = settings.isBiometricEnabled,
-                        onCheckedChange = { enabled ->
-                            errorMessage = null
-                            if (enabled) {
-                                val availability = container.pinBiometricManager.getBiometricAvailability()
-                                if (availability != BiometricAvailability.AVAILABLE) {
-                                    errorMessage = container.pinBiometricManager.biometricUnavailableMessage()
-                                } else if (!settings.isPinLockEnabled || !container.pinBiometricManager.hasPinConfigured()) {
-                                    pendingBiometricAfterPin = true
-                                    showPinSetupDialog = true
-                                } else {
-                                    promptBiometricVerificationToEnable()
-                                }
-                            } else {
-                                scope.launch {
-                                    container.preferences.setBiometricEnabled(false)
-                                    statusMessage = "Biometric unlock disabled"
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("settings_biometric_switch")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text("Android Keystore Encryption", style = MaterialTheme.typography.titleMedium)
-                            Text("Active (AES-256-GCM) for Private Vault documents", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = { showClearCacheConfirm = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("settings_clear_cache_btn")
-                ) {
-                    Icon(Icons.Filled.CleaningServices, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Clear Temporary Files (${DocumentFileManager.formatFileSize(tempSizeBytes)})")
-                }
-            }
-
-            // Optional Online AI Feature Section
-            SettingsSectionCard(title = "Optional Online AI Features") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .heightIn(min = 52.dp)
+                        .clickable { openSourceExpanded = !openSourceExpanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_opensource_accordion_row"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text("Online AI Document Assistant", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Optional. Sends only selected text to Gemini when you tap an AI action.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    SettingsRowIconBadge(
+                        icon = Icons.Filled.Code,
+                        contentDescription = "Open-Source Technology"
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Open-Source Technology",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = sfHeadingColor(),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Apache PDFBox, ML Kit OCR, CameraX & AndroidX",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.5.sp,
+                            color = subtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Switch(
-                        checked = settings.isAiFeatureEnabled,
-                        onCheckedChange = { enabled ->
-                            scope.launch { container.preferences.setAiEnabled(enabled, if (enabled) true else null) }
-                        },
-                        modifier = Modifier.testTag("settings_ai_switch")
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (openSourceExpanded) "Collapse Open-Source Technology" else "Expand Open-Source Technology",
+                        tint = subtitleColor,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(ossArrowRotation)
                     )
                 }
-                OutlinedButton(
-                    onClick = onOpenAiAssistant,
-                    modifier = Modifier.fillMaxWidth()
+
+                AnimatedVisibility(
+                    visible = openSourceExpanded,
+                    enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                    exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(150))
                 ) {
-                    Text("Open AI Assistant Workspace")
+                    Text(
+                        text = "• Apache PDFBox Android (Apache 2.0) — PDF creation, editing, security & tools\n" +
+                            "• Google ML Kit On-Device OCR — Bundled offline Latin & Devanagari recognition\n" +
+                            "• AndroidX CameraX, Room, Biometric, Keystore & Storage Access Framework",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = subtitleColor,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                    )
                 }
             }
-
-            // Licenses & Engine Info
-            SettingsSectionCard(title = "Open-Source Technology") {
-                Text(
-                    "• Apache PDFBox Android (Apache 2.0) — PDF creation, editing, security & tools\n" +
-                        "• Google ML Kit On-Device OCR — Bundled offline Latin & Devanagari recognition\n" +
-                        "• AndroidX CameraX, Room, Biometric, Keystore & Storage Access Framework",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Minimal Developer Credit Footer (20dp top margin from card, 24dp bottom padding above nav bar)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 8.dp)
-                    .testTag("settings_developer_footer"),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_footer_version),
-                    color = FooterCreditPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.settings_footer_developer),
-                    color = FooterCreditSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center
-                )
-            }
         }
+
+        // Compact Single-Line Developer Footer
+        Text(
+            text = "${stringResource(R.string.settings_footer_version)} | ${stringResource(R.string.settings_footer_developer)}",
+            color = subtitleColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 14.dp)
+                .testTag("settings_developer_footer")
+        )
     }
 
     if (showPinSetupDialog) {
@@ -446,7 +783,9 @@ fun SettingsScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("settings_pin_field1")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_pin_field1")
                     )
                     OutlinedTextField(
                         value = pin2,
@@ -457,7 +796,9 @@ fun SettingsScreen(
                         singleLine = true,
                         isError = err != null,
                         supportingText = { err?.let { Text(it) } },
-                        modifier = Modifier.fillMaxWidth().testTag("settings_pin_field2")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_pin_field2")
                     )
                 }
             },
@@ -534,23 +875,96 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
-    title: String,
+private fun CompactSettingsCard(
     content: @Composable () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+        Column(modifier = Modifier.fillMaxWidth()) {
             content()
+        }
+    }
+}
+
+@Composable
+private fun CompactRowDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        modifier = Modifier.padding(horizontal = 12.dp)
+    )
+}
+
+@Composable
+private fun SettingsRowIconBadge(
+    icon: ImageVector,
+    contentDescription: String?
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun CompactThemeSegmentedPill(
+    selectedMode: ThemeMode,
+    isDark: Boolean,
+    onSelectMode: (ThemeMode) -> Unit
+) {
+    val containerBg = if (isDark) BrandDarkSurfaceVariant else SoftLavenderCardBg
+    val borderCol = if (isDark) BrandDarkBorder else SoftLavenderCardBorder
+    val options = listOf(
+        ThemeMode.LIGHT to "Light",
+        ThemeMode.DARK to "Dark",
+        ThemeMode.SYSTEM to "System"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerBg,
+        border = BorderStroke(0.8.dp, borderCol)
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEach { (mode, label) ->
+                val isSelected = selectedMode == mode
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isSelected) SecurityActionPurple else Color.Transparent)
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("settings_theme_${mode.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) PureWhite else sfHeadingColor(),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

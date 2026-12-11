@@ -86,6 +86,7 @@ import com.example.pdftools.SecurityMetadataTool
 import com.example.pdftools.WatermarkStudioScreen
 import com.example.scanner.ScannerScreen
 import com.example.security.FullScreenAppLockOverlay
+import com.example.settings.PrivacyPolicyTermsScreen
 import com.example.settings.SettingsScreen
 import androidx.lifecycle.lifecycleScope
 import com.example.ui.theme.SfEditorTheme
@@ -110,6 +111,7 @@ object SfRoutes {
     const val EXAM_IMAGE_TOOL = "exam_image_tool/{tool}"
     const val WATERMARK_STUDIO = "watermark_studio/{docId}"
     const val SECURITY_WORKSPACE = "security_workspace/{tool}/{docId}"
+    const val PRIVACY_TERMS = "privacy_terms"
 
     fun reader(docId: Long) = "reader/$docId"
     fun editor(docId: Long, openSign: Boolean = false) = "editor/$docId?sign=$openSign"
@@ -455,7 +457,14 @@ private fun SfEditorRootShell(
                         composable(SfRoutes.SETTINGS) {
                             SettingsScreen(
                                 container = container,
-                                onOpenAiAssistant = { navController.navigate(SfRoutes.ai()) }
+                                onOpenAiAssistant = { navController.navigate(SfRoutes.ai()) },
+                                onOpenPrivacyTerms = { navController.navigate(SfRoutes.PRIVACY_TERMS) }
+                            )
+                        }
+
+                        composable(SfRoutes.PRIVACY_TERMS) {
+                            PrivacyPolicyTermsScreen(
+                                onBack = { navController.popBackStack() }
                             )
                         }
 

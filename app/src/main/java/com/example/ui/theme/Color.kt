@@ -72,3 +72,8 @@ val Slate600 = BrandTextSecondary
 val Slate800 = BrandDarkSurface
 val Slate900 = BrandTextPrimary
 val SecurityActionPurple = Color(0xFF7C3AED)
+val SoftLavenderCardBg = Color(0xFFF5F0FF)
+val SoftLavenderCardBorder = Color(0xFFDDD6FE)
+val SlateSubtitle = Color(0xFF64748B)
+val ActiveGreenText = Color(0xFF15803D)
+
