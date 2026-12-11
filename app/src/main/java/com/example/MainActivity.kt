@@ -257,6 +257,13 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingPdfIntent(intent: Intent?, container: SfEditorContainer) {
         val uri = extractIncomingPdfUri(intent) ?: return
+        // Ignore our internal default-PDF chooser probe file so tapping "SF Editor -> Always"
+        // stays cleanly on Settings (refreshing to Active ✓) without cluttering Recent Documents.
+        if (uri.authority == "${packageName}.fileprovider" &&
+            uri.lastPathSegment == com.example.settings.DEFAULT_PDF_PROBE_FILENAME
+        ) {
+            return
+        }
         lifecycleScope.launch {
             runCatching {
                 // Immediately copy stream into local Documents & register in Recent Documents
