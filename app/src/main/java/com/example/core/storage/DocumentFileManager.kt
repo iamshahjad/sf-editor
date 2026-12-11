@@ -59,7 +59,13 @@ class DocumentFileManager(private val context: Context) {
 
     fun createUniqueFile(directory: File, desiredName: String, extension: String): File {
         directory.mkdirs()
-        val safeBase = sanitizeFileName(desiredName.removeSuffix(".$extension"))
+        val extSuffix = ".$extension"
+        val stripped = if (desiredName.endsWith(extSuffix, ignoreCase = true)) {
+            desiredName.dropLast(extSuffix.length)
+        } else {
+            desiredName
+        }
+        val safeBase = sanitizeFileName(stripped)
         var candidate = File(directory, "$safeBase.$extension")
         var counter = 1
         while (candidate.exists()) {
@@ -86,16 +92,35 @@ class DocumentFileManager(private val context: Context) {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val resolvedName = queryDisplayName(uri) ?: "Imported_${System.currentTimeMillis()}.$preferredExt"
-            val ext = resolvedName.substringAfterLast('.', preferredExt).lowercase(Locale.US)
+            val resolvedName = queryDisplayName(uri)?.takeIf { it.isNotBlank() }
+                ?: "Imported_${System.currentTimeMillis()}.$preferredExt"
+            val rawExt = if (resolvedName.contains('.')) {
+                resolvedName.substringAfterLast('.').lowercase(Locale.US)
+            } else {
+                ""
+            }
+            val ext = rawExt.takeIf { it.length in 1..6 && it.all(Char::isLetterOrDigit) } ?: preferredExt
             val destFile = createUniqueFile(documentsDir, resolvedName, ext)
-            context.contentResolver.openInputStream(uri)?.use { input ->
+
+            val inputStream = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+                ?: if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    runCatching { FileInputStream(File(uri.path!!)) }.getOrNull()
+                } else {
+                    null
+                }
+
+            inputStream?.use { input ->
                 FileOutputStream(destFile).use { output ->
                     input.copyTo(output)
                 }
             } ?: throw IllegalStateException("Unable to read selected file.")
 
-            val mimeType = context.contentResolver.getType(uri) ?: guessMimeType(ext)
+            val rawMime = context.contentResolver.getType(uri)
+            val mimeType = if (ext == "pdf" || rawMime?.contains("pdf", ignoreCase = true) == true) {
+                "application/pdf"
+            } else {
+                rawMime ?: guessMimeType(ext)
+            }
             val pageCount = if (ext == "pdf") countPdfPagesSafe(destFile) else 1
             ImportedFileResult(
                 file = destFile,
@@ -116,7 +141,7 @@ class DocumentFileManager(private val context: Context) {
     }
 
     fun queryDisplayName(uri: Uri): String? {
-        return runCatching {
+        val queried = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
                     if (cursor.moveToFirst()) {
@@ -124,7 +149,16 @@ class DocumentFileManager(private val context: Context) {
                         if (idx >= 0) cursor.getString(idx) else null
                     } else null
                 }
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        if (queried != null) return queried
+
+        // Fallback for file:// URIs or content providers (e.g. WhatsApp/File Managers) omitting DISPLAY_NAME
+        val segment = uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.takeIf { it.isNotBlank() }
+        return segment
     }
 
     fun countPdfPagesSafe(file: File, password: String = ""): Int {
