@@ -93,6 +93,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -101,6 +102,8 @@ import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfPasswordPromptDialog
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SecurityActionPurple
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -313,11 +316,33 @@ fun PdfReaderScreen(
                                     tint = if (isCurrentBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            IconButton(
+                            Surface(
                                 onClick = { onOpenEditor(documentId) },
-                                modifier = Modifier.testTag("reader_edit_btn")
+                                shape = RoundedCornerShape(18.dp),
+                                color = SecurityActionPurple,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("reader_edit_btn")
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit PDF")
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit PDF",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Edit PDF",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PureWhite,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onOpenAiAssistant(documentId) },

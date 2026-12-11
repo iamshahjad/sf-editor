@@ -82,6 +82,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.SfEditorContainer
@@ -265,7 +267,12 @@ fun HomeScreen(
                             SfBrandMark(sizeDp = 38)
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = SfWordmarkTextStyle,
+                                style = SfWordmarkTextStyle.copy(
+                                    fontSize = 25.sp,
+                                    lineHeight = 30.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.02).em
+                                ),
                                 color = sfHeadingColor()
                             )
                         }
@@ -315,116 +322,17 @@ fun HomeScreen(
                     item { SfStatusBanner(message = msg, isError = false, onDismiss = { statusBanner = null }) }
                 }
 
-                // 2. Document Studio Hero Banner (Large Rounded Lavender Banner + Right Scanner Illustration)
+                // 2. Animated Document Studio Hero Banner
                 item {
-                    val heroContainerColor = if (isDarkSurface) Color(0xFF211A3A) else Color(0xFFE7EAFD)
-                    val heroBorderColor = if (isDarkSurface) Color(0xFF3A2E66) else BrandSecondary.copy(alpha = 0.65f)
-                    val heroGradient = if (isDarkSurface) {
-                        Brush.horizontalGradient(listOf(Color(0xFF231B3E), Color(0xFF1C1633)))
-                    } else {
-                        Brush.horizontalGradient(listOf(Color(0xFFF1EDFE), Color(0xFFE7EAFD)))
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = heroContainerColor,
-                        border = BorderStroke(1.dp, heroBorderColor),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_hero_banner")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(heroGradient)
-                                .padding(horizontal = 18.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Your Complete Document Studio",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Scan, edit, convert and resize everything in one place.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                // Attractive Document Scanner Illustration on the Right
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_hero_scanner_art_1796913723311),
-                                    contentDescription = "Document scanner illustration",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(if (isWideScreen) 132.dp else 96.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = onOpenScanner,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = BrandPrimary,
-                                        contentColor = PureWhite
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("hero_scan_cta")
-                                ) {
-                                    Text(
-                                        text = "Scan Document",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        pendingPdfAction = "VIEW"
-                                        importPdfLauncher.launch(arrayOf("application/pdf"))
-                                    },
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = if (isDarkSurface) BrandDarkSurface else PureWhite,
-                                        contentColor = if (isDarkSurface) BrandSecondary else BrandDeepPurple
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isDarkSurface) BrandSecondary.copy(alpha = 0.5f) else BrandSecondary
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("hero_import_pdf_cta")
-                                ) {
-                                    Text(
-                                        text = "Open PDF",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                    HomeAnimatedHeroBanner(
+                        isDarkSurface = isDarkSurface,
+                        isWideScreen = isWideScreen,
+                        onOpenScanner = onOpenScanner,
+                        onOpenPdf = {
+                            pendingPdfAction = "VIEW"
+                            importPdfLauncher.launch(arrayOf("application/pdf"))
                         }
-                    }
+                    )
                 }
 
                 // 3. Workspace (4-Column Responsive Grid on Larger Screens / 2-Column on Narrow Mobile)

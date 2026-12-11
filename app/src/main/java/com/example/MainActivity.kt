@@ -1,8 +1,11 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.IntentCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -84,9 +87,12 @@ import com.example.pdftools.WatermarkStudioScreen
 import com.example.scanner.ScannerScreen
 import com.example.security.FullScreenAppLockOverlay
 import com.example.settings.SettingsScreen
+import androidx.lifecycle.lifecycleScope
 import com.example.ui.theme.SfEditorTheme
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 object SfRoutes {
     const val HOME = "home"
@@ -125,6 +131,9 @@ private data class TopLevelTab(
 )
 
 class MainActivity : FragmentActivity() {
+
+    private val pendingExternalPdfDocId = MutableStateFlow<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -134,18 +143,26 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val container = SfEditorContainer.getInstance(applicationContext)
 
+        val launchedWithExternalPdf = savedInstanceState == null && extractIncomingPdfUri(intent) != null
+        if (savedInstanceState == null) {
+            handleIncomingPdfIntent(intent, container)
+        }
+
         setContent {
             val loadedSettings by container.preferences.settingsFlow
                 .collectAsStateWithLifecycle(initialValue = null)
             val settings = loadedSettings ?: AppSettingsState()
+            val externalPdfId by pendingExternalPdfDocId.collectAsStateWithLifecycle()
 
             var hasInitializedLock by remember { mutableStateOf(false) }
             var isUnlocked by remember { mutableStateOf(false) }
-            var showBrandSplash by remember { mutableStateOf(true) }
+            var showBrandSplash by remember { mutableStateOf(!launchedWithExternalPdf) }
 
             LaunchedEffect(Unit) {
-                delay(550L)
-                showBrandSplash = false
+                if (showBrandSplash) {
+                    delay(550L)
+                    showBrandSplash = false
+                }
             }
 
             LaunchedEffect(loadedSettings) {
@@ -186,7 +203,11 @@ class MainActivity : FragmentActivity() {
                             onUnlocked = { isUnlocked = true }
                         )
                     } else if (hasInitializedLock) {
-                        SfEditorRootShell(container = container)
+                        SfEditorRootShell(
+                            container = container,
+                            pendingExternalPdfDocId = externalPdfId,
+                            onConsumedExternalPdf = { pendingExternalPdfDocId.value = null }
+                        )
                     }
 
                     AnimatedVisibility(
@@ -224,13 +245,58 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val container = SfEditorContainer.getInstance(applicationContext)
+        handleIncomingPdfIntent(intent, container)
+    }
+
+    private fun handleIncomingPdfIntent(intent: Intent?, container: SfEditorContainer) {
+        val uri = extractIncomingPdfUri(intent) ?: return
+        lifecycleScope.launch {
+            runCatching {
+                // Immediately copy stream into local Documents & register in Recent Documents
+                // so temporary external provider permissions cannot expire or cause SecurityException.
+                val importedDoc = container.repository.importFromSafUri(uri)
+                pendingExternalPdfDocId.value = importedDoc.id
+            }
+        }
+    }
+
+    private fun extractIncomingPdfUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
+    }
 }
 
 @Composable
-private fun SfEditorRootShell(container: SfEditorContainer) {
+private fun SfEditorRootShell(
+    container: SfEditorContainer,
+    pendingExternalPdfDocId: Long? = null,
+    onConsumedExternalPdf: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route.orEmpty()
+
+    LaunchedEffect(pendingExternalPdfDocId) {
+        val docId = pendingExternalPdfDocId ?: return@LaunchedEffect
+        onConsumedExternalPdf()
+        navController.navigate(SfRoutes.reader(docId)) {
+            launchSingleTop = true
+        }
+    }
 
     val tabs = remember {
         listOf(
