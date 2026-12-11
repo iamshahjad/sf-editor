@@ -60,15 +60,15 @@ object ExamScorecardPdfExporter {
             cs.addRect(0f, bannerBottom - 4f, pageW, 4f)
             cs.fill()
 
-            // SF Editor Badge Pill (top-right)
+            // SF PDF Tools Badge Pill (top-right)
             cs.setNonStrokingColor(124, 58, 237)
-            cs.addRect(pageW - margin - 72f, pageH - 36f, 72f, 18f)
+            cs.addRect(pageW - margin - 88f, pageH - 36f, 88f, 18f)
             cs.fill()
             cs.setNonStrokingColor(255, 255, 255)
             cs.beginText()
-            cs.setFont(PDType1Font.HELVETICA_BOLD, 9f)
-            cs.newLineAtOffset(pageW - margin - 62f, pageH - 30f)
-            cs.showText("SF EDITOR")
+            cs.setFont(PDType1Font.HELVETICA_BOLD, 8.5f)
+            cs.newLineAtOffset(pageW - margin - 78f, pageH - 30f)
+            cs.showText("SF PDF TOOLS")
             cs.endText()
 
             // Conducting Board
@@ -441,15 +441,15 @@ object ExamScorecardPdfExporter {
         paint.color = Color.parseColor("#6D28D9")
         canvas.drawRect(0f, headerH - 10f, width.toFloat(), headerH, paint)
 
-        // SF Editor Badge
-        val badgeRect = RectF(width - pad - 180f, 34f, width - pad, 76f)
+        // SF PDF Tools Badge
+        val badgeRect = RectF(width - pad - 210f, 34f, width - pad, 76f)
         paint.color = Color.parseColor("#7C3AED")
         canvas.drawRoundRect(badgeRect, 14f, 14f, paint)
         paint.color = Color.WHITE
         paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        paint.textSize = 22f
+        paint.textSize = 20f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("SF EDITOR", badgeRect.centerX(), badgeRect.centerY() + 8f, paint)
+        canvas.drawText("SF PDF TOOLS", badgeRect.centerX(), badgeRect.centerY() + 7f, paint)
 
         paint.textAlign = Paint.Align.LEFT
         paint.color = Color.parseColor("#C4B5FD")
@@ -738,7 +738,7 @@ object ExamScorecardPdfExporter {
         paint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         paint.color = Color.parseColor("#77718A")
         paint.textSize = 18f
-        canvas.drawText("SF Editor • Offline Exam Response Sheet Analyzer", width / 2f, totalHeight - 28f, paint)
+        canvas.drawText("SF PDF Tools • Offline Exam Response Sheet Analyzer", width / 2f, totalHeight - 28f, paint)
 
         FileOutputStream(outputPngFile).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)

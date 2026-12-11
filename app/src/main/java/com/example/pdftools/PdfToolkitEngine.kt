@@ -571,7 +571,7 @@ object PdfToolkitEngine {
         subject: String,
         keywords: String,
         outputFile: File,
-        creator: String = "SF Editor"
+        creator: String = "SF PDF Tools"
     ): Int = withContext(Dispatchers.IO) {
         try {
             PDDocument.load(inputFile).use { doc ->

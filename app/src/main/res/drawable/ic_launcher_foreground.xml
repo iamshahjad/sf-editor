@@ -1,48 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-
-    <!-- Deep Royal-Purple Slanted Geometric SF Monogram centered strictly inside the 66dp adaptive safe zone -->
-    <group
-        android:scaleX="0.58"
-        android:scaleY="0.58"
-        android:translateX="19.2"
-        android:translateY="19.2">
-
-        <!-- Slanted Geometric S -->
-        <path android:pathData="M30,28 H66 L60,41 H37 C32,41 30,44 30,47 C30,50 32,52 37,52 H49 C60,52 65,59 63,72 C61,85 53,92 41,92 H15 L21,79 H43 C48,79 50,76 50,72 C50,68 48,66 43,66 H31 C20,66 16,59 18,46 C20,34 25,28 30,28 Z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:startX="15"
-                    android:startY="28"
-                    android:endX="66"
-                    android:endY="92"
-                    android:type="linear">
-                    <item android:color="#4C1D95" android:offset="0.0" />
-                    <item android:color="#2E1065" android:offset="0.5" />
-                    <item android:color="#5B21B6" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-
-        <!-- Slanted Geometric F -->
-        <path android:pathData="M75,28 H105 L99,41 H85.5 L83,54 H99 L93,67 H80.5 L76,92 H63 Z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:startX="63"
-                    android:startY="28"
-                    android:endX="105"
-                    android:endY="92"
-                    android:type="linear">
-                    <item android:color="#4C1D95" android:offset="0.0" />
-                    <item android:color="#2E1065" android:offset="0.5" />
-                    <item android:color="#5B21B6" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-    </group>
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="72dp"
+        android:height="72dp"
+        android:drawable="@drawable/sf_pdf_tools_icon_1796979494341"
+        android:gravity="center" />
+</layer-list>

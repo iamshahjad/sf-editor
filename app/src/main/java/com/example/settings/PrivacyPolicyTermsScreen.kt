@@ -70,7 +70,7 @@ private val privacyPolicySections = listOf(
     LegalSection(
         number = "1",
         title = "Overview",
-        body = "SF Editor is built with a privacy-first, offline-first architecture. We respect your privacy and are committed to keeping your personal documents secure. This Privacy Policy explains how SF Editor handles your data when you use the app."
+        body = "SF PDF Tools is built with a privacy-first, offline-first architecture. We respect your privacy and are committed to keeping your personal documents secure. This Privacy Policy explains how SF PDF Tools handles your data when you use the app."
     ),
     LegalSection(
         number = "2",
@@ -102,12 +102,12 @@ private val privacyPolicySections = listOf(
     LegalSection(
         number = "7",
         title = "Children's Privacy",
-        body = "SF Editor is a general productivity utility and does not knowingly collect personal information from children under 13 years of age."
+        body = "SF PDF Tools is a general productivity utility and does not knowingly collect personal information from children under 13 years of age."
     ),
     LegalSection(
         number = "8",
         title = "Developer Contact",
-        body = "Developer: Shahjad Ansari\nSupport: Available via the SF Editor app listing on Google Play Store."
+        body = "Developer: Shahjad Ansari\nSupport: Available via the SF PDF Tools app listing on Google Play Store."
     )
 )
 
@@ -115,12 +115,12 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "1",
         title = "Acceptance of Terms",
-        body = "By installing or using SF Editor (\"the App\"), developed by Shahjad Ansari, you agree to be bound by these Terms & Conditions. If you do not agree, please discontinue using the App."
+        body = "By installing or using SF PDF Tools (\"the App\"), developed by Shahjad Ansari, you agree to be bound by these Terms & Conditions. If you do not agree, please discontinue using the App."
     ),
     LegalSection(
         number = "2",
         title = "Permitted Use & User Responsibility",
-        body = "You are granted a personal, non-exclusive, revocable license to use SF Editor on your Android device for lawful personal, educational, or professional document management. You confirm that you own or have legal permission to edit, watermark, unlock, or modify any document processed in the App."
+        body = "You are granted a personal, non-exclusive, revocable license to use SF PDF Tools on your Android device for lawful personal, educational, or professional document management. You confirm that you own or have legal permission to edit, watermark, unlock, or modify any document processed in the App."
     ),
     LegalSection(
         number = "3",
@@ -130,17 +130,17 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "4",
         title = "Document Backups & Password Responsibility",
-        body = "Always keep a backup of important files before compressing, deleting pages, or encrypting PDFs. If you set a PDF password using \"Lock PDF\" or enable \"App PIN Lock,\" please remember your credentials—because SF Editor operates offline without storing passwords on any server, lost or forgotten passwords or PINs cannot be recovered by the developer."
+        body = "Always keep a backup of important files before compressing, deleting pages, or encrypting PDFs. If you set a PDF password using \"Lock PDF\" or enable \"App PIN Lock,\" please remember your credentials—because SF PDF Tools operates offline without storing passwords on any server, lost or forgotten passwords or PINs cannot be recovered by the developer."
     ),
     LegalSection(
         number = "5",
         title = "Intellectual Property",
-        body = "The SF Editor name, SF logo, interface design, custom graphics, and source code are the intellectual property of Shahjad Ansari. Unauthorized copying, reverse engineering, or redistribution of the App is prohibited."
+        body = "The SF PDF Tools name, SF logo, interface design, custom graphics, and source code are the intellectual property of Shahjad Ansari. Unauthorized copying, reverse engineering, or redistribution of the App is prohibited."
     ),
     LegalSection(
         number = "6",
         title = "Limitation of Liability",
-        body = "SF Editor is provided on an \"AS IS\" basis without warranties of any kind. To the maximum extent permitted by law, the developer shall not be liable for any indirect or incidental damages, including accidental file deletion, forgotten PDF passwords, or reliance on unofficial exam score estimates."
+        body = "SF PDF Tools is provided on an \"AS IS\" basis without warranties of any kind. To the maximum extent permitted by law, the developer shall not be liable for any indirect or incidental damages, including accidental file deletion, forgotten PDF passwords, or reliance on unofficial exam score estimates."
     ),
     LegalSection(
         number = "7",
@@ -150,7 +150,7 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "8",
         title = "Contact Information",
-        body = "Developer: Shahjad Ansari\nSupport: Available via the SF Editor app listing on Google Play Store."
+        body = "Developer: Shahjad Ansari\nSupport: Available via the SF PDF Tools app listing on Google Play Store."
     )
 )
 
@@ -279,9 +279,9 @@ fun PrivacyPolicyTermsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = if (selectedTab == 0) {
-                                        "Privacy Policy for SF Editor"
+                                        "Privacy Policy for SF PDF Tools"
                                     } else {
-                                        "Terms & Conditions for SF Editor"
+                                        "Terms & Conditions for SF PDF Tools"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,

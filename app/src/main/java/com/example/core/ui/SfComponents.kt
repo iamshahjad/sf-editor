@@ -488,15 +488,15 @@ fun SfBrandMark(sizeDp: Int = 36) {
     val cornerRadius = (sizeDp * 0.24f).dp
     Surface(
         shape = RoundedCornerShape(cornerRadius),
-        shadowElevation = 3.dp,
-        color = Color.Transparent,
+        shadowElevation = 2.dp,
+        color = Color.White,
         modifier = Modifier.size(sizeDp.dp)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_sf_monogram_logo),
-            contentDescription = "SF Editor Official Logo",
+            painter = painterResource(id = R.drawable.ic_sf_pdf_tools_logo),
+            contentDescription = "SF PDF Tools Official Logo",
             modifier = Modifier.size(sizeDp.dp),
-            contentScale = ContentScale.Fit
+            contentScale = ContentScale.Crop
         )
     }
 }

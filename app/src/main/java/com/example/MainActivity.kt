@@ -258,7 +258,7 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingPdfIntent(intent: Intent?, container: SfEditorContainer) {
         val uri = extractIncomingPdfUri(intent) ?: return
-        // When our Settings default-PDF setup PDF returns to SF Editor, verify via PackageManager
+        // When our Settings default-PDF setup PDF returns to SF PDF Tools, verify via PackageManager
         // before showing the success toast so tapping "Just once" never triggers a false success.
         if (uri.authority == "${packageName}.fileprovider" &&
             uri.lastPathSegment == com.example.settings.DEFAULT_PDF_SETUP_FILENAME
@@ -267,7 +267,7 @@ class MainActivity : FragmentActivity() {
             if (isNowDefault) {
                 Toast.makeText(
                     applicationContext,
-                    "SF Editor is now set as your Default PDF App!",
+                    "SF PDF Tools is now set as your Default PDF App!",
                     Toast.LENGTH_LONG
                 ).show()
             }

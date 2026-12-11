@@ -31,7 +31,7 @@ import kotlin.math.max
 class DocumentFileManager(private val context: Context) {
 
     val documentsDir: File
-        get() = File(context.filesDir, "documents").apply { mkdirs() }
+        get() = File(context.filesDir, "Documents/SF PDF Tools").apply { mkdirs() }
 
     val exportsDir: File
         get() = File(context.filesDir, "exports").apply { mkdirs() }

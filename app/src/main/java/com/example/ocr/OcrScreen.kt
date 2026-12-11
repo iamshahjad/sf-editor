@@ -268,7 +268,7 @@ fun OcrScreen(
                     enabled = extractedText.isNotBlank(),
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("SF Editor OCR", extractedText))
+                        cm.setPrimaryClip(ClipData.newPlainText("SF PDF Tools OCR", extractedText))
                         statusBanner = "Copied recognized text to clipboard"
                     },
                     modifier = Modifier

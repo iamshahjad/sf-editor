@@ -838,7 +838,7 @@ fun PdfSecurityMetadataScreen(
                                 value = metaCreator,
                                 onValueChange = { metaCreator = it },
                                 label = { Text("Creator") },
-                                placeholder = { Text("e.g., SF Editor") },
+                                placeholder = { Text("e.g., SF PDF Tools") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()

@@ -2,7 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Official SF Editor Palette — Premium Lavender & White (Default Light Theme)
+// Official SF PDF Tools Palette — Premium Lavender & White (Default Light Theme)
 val BrandBackgroundLight = Color(0xFFF8F7FC)   // Main Background
 val BrandCardLight = Color(0xFFFFFFFF)         // Card Background
 val BrandPrimary = Color(0xFF8B5CF6)           // Primary Accent

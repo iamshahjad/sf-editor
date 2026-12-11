@@ -53,7 +53,7 @@ fun FullScreenAppLockOverlay(
         if (activity != null) {
             pinManager.authenticateBiometric(
                 activity = activity,
-                title = "Unlock SF Editor",
+                title = "Unlock SF PDF Tools",
                 subtitle = "Verify your fingerprint or face to continue",
                 negativeButtonText = "Use PIN",
                 onSuccess = onUnlocked,
@@ -83,7 +83,7 @@ fun FullScreenAppLockOverlay(
         ) {
             SfBrandMark(sizeDp = 64)
             Spacer(Modifier.height(16.dp))
-            Text("SF Editor Locked", style = MaterialTheme.typography.headlineMedium)
+            Text("SF PDF Tools Locked", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Enter your local security PIN to access your documents.",

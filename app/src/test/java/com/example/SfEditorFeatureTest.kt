@@ -44,13 +44,13 @@ class SfEditorFeatureTest {
     @Test
     fun appNameMatchesSfEditor() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("SF Editor", context.getString(R.string.app_name))
+        assertEquals("SF PDF Tools", context.getString(R.string.app_name))
     }
 
     @Test
     fun keystoreCryptoEncryptsAndDecryptsRoundTrip() {
         val crypto = KeystoreCryptoManager()
-        val secretPayload = "SF Editor Confidential Local PDF Bytes 12345".toByteArray(Charsets.UTF_8)
+        val secretPayload = "SF PDF Tools Confidential Local PDF Bytes 12345".toByteArray(Charsets.UTF_8)
         val encrypted = crypto.encryptBytes(secretPayload)
         assertFalse(secretPayload.contentEquals(encrypted))
         val decrypted = crypto.decryptBytes(encrypted)

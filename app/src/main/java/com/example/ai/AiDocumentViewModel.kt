@@ -97,7 +97,7 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
             },
             systemInstruction = content {
                 text(
-                    "You are a concise, accurate document assistant inside SF Editor. " +
+                    "You are a concise, accurate document assistant inside SF PDF Tools. " +
                         "Answer strictly based on the document text explicitly shared by the user. " +
                         "If information is not in the document, state that clearly."
                 )

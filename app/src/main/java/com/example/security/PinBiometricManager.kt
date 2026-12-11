@@ -102,7 +102,7 @@ class PinBiometricManager(private val context: Context) {
 
     fun authenticateBiometric(
         activity: FragmentActivity,
-        title: String = "Unlock SF Editor",
+        title: String = "Unlock SF PDF Tools",
         subtitle: String = "Verify your identity to access local documents",
         negativeButtonText: String = "Use PIN",
         onSuccess: () -> Unit,

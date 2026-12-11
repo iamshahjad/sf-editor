@@ -60,11 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,15 +140,6 @@ fun ExamImageStudioScreen(
         if (uri != null) {
             context.takePersistableReadPermissionSafe(uri)
             vm.selectImageFromUri(uri)
-        }
-    }
-
-    // Immediately open native Photos / Albums when launching this image tool
-    var autoLaunchedPicker by rememberSaveable(toolType) { mutableStateOf(false) }
-    LaunchedEffect(toolType) {
-        if (!autoLaunchedPicker && !state.hasSourceImage) {
-            autoLaunchedPicker = true
-            launchPhotoPicker()
         }
     }
 
@@ -694,7 +683,7 @@ fun ExamImageStudioScreen(
                     ) {
                         Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save Resized JPG to SF Editor")
+                        Text("Save Resized JPG to SF PDF Tools")
                     }
 
                     Row(

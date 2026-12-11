@@ -248,7 +248,7 @@ fun AiAssistantScreen(
                             content = s.text,
                             onCopy = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("SF Editor AI", s.text))
+                                cm.setPrimaryClip(ClipData.newPlainText("SF PDF Tools AI", s.text))
                                 copiedNotice = "Copied AI output to clipboard"
                             }
                         )

@@ -133,7 +133,7 @@ fun CandidateExamDetailsCard(
                                 border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.28f))
                             ) {
                                 Text(
-                                    text = "SF Editor",
+                                    text = "SF PDF Tools",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = PureWhite,

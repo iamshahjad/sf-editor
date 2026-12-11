@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SF Editor"
+rootProject.name = "SF PDF Tools"
 
 include(":app")

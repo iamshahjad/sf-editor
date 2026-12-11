@@ -333,7 +333,7 @@ fun FileManagerScreen(
                     Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                         type = if (allPdf) "application/pdf" else "*/*"
                         putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                        putExtra(Intent.EXTRA_SUBJECT, "${uris.size} documents from SF Editor")
+                        putExtra(Intent.EXTRA_SUBJECT, "${uris.size} documents from SF PDF Tools")
                         clipData = clip
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
@@ -896,7 +896,7 @@ fun FileManagerScreen(
         AlertDialog(
             onDismissRequest = { deleteConfirmDocs = emptyList() },
             title = { Text("Delete ${deleteConfirmDocs.size} File(s)?") },
-            text = { Text("This permanently removes the selected local file(s) from SF Editor storage.") },
+            text = { Text("This permanently removes the selected local file(s) from SF PDF Tools storage.") },
             confirmButton = {
                 Button(
                     onClick = {

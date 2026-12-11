@@ -95,7 +95,7 @@ fun isSfEditorDefaultPdfApp(context: Context): Boolean {
 /**
  * Inspects PackageManager.resolveActivity for ACTION_VIEW (application/pdf, MATCH_DEFAULT_ONLY)
  * to accurately distinguish:
- * - SF Editor is active default
+ * - SF PDF Tools is active default
  * - Another app (e.g., Google Drive / Browser) is currently locked as default
  * - No default PDF app is currently locked (resolver/chooser or null)
  */
@@ -171,8 +171,8 @@ private fun ensureDefaultPdfSetupUri(context: Context): Uri? = runCatching {
                 color = AndroidColor.rgb(100, 116, 139)
                 textSize = 14f
             }
-            canvas.drawText("SF Editor — Default PDF Setup", 48f, 96f, titlePaint)
-            canvas.drawText("Select 'SF Editor' and tap 'Always' to open PDFs automatically.", 48f, 132f, bodyPaint)
+            canvas.drawText("SF PDF Tools — Default PDF Setup", 48f, 96f, titlePaint)
+            canvas.drawText("Select 'SF PDF Tools' and tap 'Always' to open PDFs automatically.", 48f, 132f, bodyPaint)
             document.finishPage(page)
             FileOutputStream(setupFile).use { out ->
                 document.writeTo(out)
@@ -231,7 +231,7 @@ fun DefaultPdfAppCard(
                 if (awaitingDefaultSelection && updated.isSfEditorDefault && !handlerInfo.isSfEditorDefault) {
                     Toast.makeText(
                         context.applicationContext,
-                        "SF Editor is now set as your Default PDF App!",
+                        "SF PDF Tools is now set as your Default PDF App!",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -262,7 +262,7 @@ fun DefaultPdfAppCard(
                 showHelperSheet = true
             }
             else -> {
-                // No default PDF app locked: launch Android's native "Open with -> SF Editor -> Always" dialog directly.
+                // No default PDF app locked: launch Android's native "Open with -> SF PDF Tools -> Always" dialog directly.
                 awaitingDefaultSelection = true
                 val launched = launchNativePdfOpenWithDialog(context)
                 if (!launched) {
@@ -445,10 +445,10 @@ private fun DefaultPdfHelperSheetContent(
                 )
                 Text(
                     text = when {
-                        handlerInfo.isSfEditorDefault -> "SF Editor is your active Default PDF App"
+                        handlerInfo.isSfEditorDefault -> "SF PDF Tools is your active Default PDF App"
                         !handlerInfo.otherDefaultAppName.isNullOrBlank() ->
                             "Currently locked to ${handlerInfo.otherDefaultAppName}"
-                        else -> "Open PDFs directly in SF Editor"
+                        else -> "Open PDFs directly in SF PDF Tools"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = subtitleColor
@@ -478,7 +478,7 @@ private fun DefaultPdfHelperSheetContent(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Active ✓ — PDFs from File Manager, Downloads, WhatsApp, Chrome, and Gmail open directly in SF Editor.",
+                        text = "Active ✓ — PDFs from File Manager, Downloads, WhatsApp, Chrome, and Gmail open directly in SF PDF Tools.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isDark) BrandSuccessDark else ActiveGreenText,
                         fontWeight = FontWeight.Medium
@@ -496,7 +496,7 @@ private fun DefaultPdfHelperSheetContent(
             ) {
                 Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Open SF Editor App Info")
+                Text("Open SF PDF Tools App Info")
             }
         } else {
             val conflictName = handlerInfo.otherDefaultAppName ?: "your current PDF app"
@@ -517,16 +517,16 @@ private fun DefaultPdfHelperSheetContent(
                         text = if (hasConflict) {
                             "Tap 'Open $conflictName App Info' below, then tap 'Open by default' -> 'Clear defaults'."
                         } else {
-                            "Tap 'Choose SF Editor Now' below to open Android's 'Open with' dialog."
+                            "Tap 'Choose SF PDF Tools Now' below to open Android's 'Open with' dialog."
                         },
                         isDark = isDark
                     )
                     DefaultPdfStepRow(
                         stepNumber = "2",
                         text = if (hasConflict) {
-                            "Return to SF Editor, tap 'Set Now', and choose 'SF Editor' -> 'Always'."
+                            "Return to SF PDF Tools, tap 'Set Now', and choose 'SF PDF Tools' -> 'Always'."
                         } else {
-                            "Select 'SF Editor' and tap 'Always' to open PDFs automatically."
+                            "Select 'SF PDF Tools' and tap 'Always' to open PDFs automatically."
                         },
                         isDark = isDark
                     )
@@ -548,7 +548,7 @@ private fun DefaultPdfHelperSheetContent(
                 Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (hasConflict) "Open $conflictName App Info" else "Choose SF Editor Now",
+                    text = if (hasConflict) "Open $conflictName App Info" else "Choose SF PDF Tools Now",
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
