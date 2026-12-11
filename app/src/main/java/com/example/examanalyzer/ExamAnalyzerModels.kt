@@ -55,7 +55,8 @@ data class ExamQuestionItem(
     val section: String = "General",
     val chosenOption: String? = null,
     val correctOption: String? = null,
-    val statusText: String = ""
+    val statusText: String = "",
+    val optionIdMap: Map<String, String> = emptyMap()
 ) {
     val isBonusOrDropped: Boolean
         get() = isBonusToken(correctOption) || isBonusToken(statusText)
@@ -65,16 +66,16 @@ data class ExamQuestionItem(
             if (isBonusOrDropped) {
                 return QuestionOutcome.BONUS
             }
-            val chosen = chosenOption?.trim()?.uppercase(Locale.US).orEmpty()
             val correct = correctOption?.trim()?.uppercase(Locale.US).orEmpty()
+            if (correct.isEmpty() || isUnattemptedToken(correct)) {
+                return QuestionOutcome.KEY_MISSING
+            }
+            val chosen = chosenOption?.trim()?.uppercase(Locale.US).orEmpty()
             if (isUnattemptedToken(chosen)) {
                 return QuestionOutcome.UNATTEMPTED
             }
-            if (correct.isEmpty() || correct == "-" || correct == "--") {
-                return QuestionOutcome.KEY_MISSING
-            }
-            val chosenNorm = normalizeOptionToken(chosen)
-            val validCorrectTokens = parseOptionTokens(correct)
+            val chosenNorm = normalizeOptionToken(optionIdMap[chosen] ?: chosen)
+            val validCorrectTokens = parseOptionTokens(correct, optionIdMap)
             return if (chosenNorm.isNotEmpty() && chosenNorm in validCorrectTokens) {
                 QuestionOutcome.CORRECT
             } else {
@@ -170,7 +171,8 @@ fun isUnattemptedToken(raw: String?): Boolean {
 fun isBonusToken(raw: String?): Boolean {
     val t = raw?.trim()?.uppercase(Locale.US).orEmpty()
     if (t.isEmpty()) return false
-    return t.contains("DROP") ||
+    return t == "*" ||
+        t.contains("DROP") ||
         t.contains("BONUS") ||
         t.contains("CANCEL") ||
         t.contains("FULL MARK") ||
@@ -182,14 +184,18 @@ fun isBonusToken(raw: String?): Boolean {
 
 /**
  * Splits a potentially multi-correct answer string (e.g., "Option 3, Option 4", "1, 2", "A / C", "Option 1 & Option 2")
- * into normalized canonical tokens.
+ * into normalized canonical tokens A..E, resolving NTA numeric option IDs when [optionIdMap] is provided.
  */
-fun parseOptionTokens(raw: String): Set<String> {
+fun parseOptionTokens(raw: String, optionIdMap: Map<String, String> = emptyMap()): Set<String> {
     return raw.uppercase(Locale.US)
         .replace(" AND ", ",")
         .replace(" OR ", ",")
         .split(Regex("[,/|;&]+"))
-        .map { normalizeOptionToken(it) }
+        .map { tok ->
+            val trimmed = tok.trim()
+            val mapped = optionIdMap[trimmed] ?: trimmed
+            normalizeOptionToken(mapped)
+        }
         .filter { it.isNotEmpty() && !isUnattemptedToken(it) }
         .toSet()
 }

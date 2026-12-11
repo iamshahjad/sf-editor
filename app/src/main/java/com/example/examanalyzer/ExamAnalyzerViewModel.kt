@@ -5,10 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
-import com.example.ocr.OcrEngine
-import com.example.ocr.OcrLanguage
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,13 +13,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 enum class QuestionFilter(val label: String) {
     ALL("All"),
     WRONG("Wrong"),
     CORRECT("Correct"),
     UNATTEMPTED("Unattempted"),
-    BONUS("Bonus")
+    BONUS("Bonus"),
+    NO_KEY("No Key")
 }
 
 data class ExamAnalyzerUiState(
@@ -97,29 +95,38 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
                 val displayName = container.fileManager.queryDisplayName(uri) ?: "ResponseSheet"
-                val lowerName = displayName.lowercase()
-                val rawText = when {
-                    lowerName.endsWith(".pdf") -> {
+                val lowerName = displayName.lowercase(Locale.US)
+                val mimeType = container.appContext.contentResolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+
+                val extracted = when {
+                    lowerName.endsWith(".pdf") || mimeType == "application/pdf" -> {
                         val imported = container.fileManager.importUriToDocuments(uri, "pdf")
-                        extractTextFromPdfWithOcrFallback(imported.file)
+                        ExamDocumentExtractor.extractPdfWithHighlights(imported.file, detectGreenHighlights = true)
                     }
-                    lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
-                        val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 1800)
+                    lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
+                        lowerName.endsWith(".png") || lowerName.endsWith(".webp") ||
+                        mimeType.startsWith("image/") -> {
+                        val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 2000)
                             ?: throw IllegalStateException("Could not decode response sheet image.")
                         try {
-                            OcrEngine.recognizeBitmap(bmp, OcrLanguage.ENGLISH_LATIN).fullText
+                            ExamDocumentExtractor.extractImageWithHighlights(bmp, detectGreenHighlights = true)
                         } finally {
-                            bmp.recycle()
+                            if (!bmp.isRecycled) bmp.recycle()
                         }
                     }
                     else -> {
-                        withContext(Dispatchers.IO) {
+                        val raw = withContext(Dispatchers.IO) {
                             container.appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                                 ?: throw IllegalStateException("Could not read selected file.")
                         }
+                        ExtractedDocumentResult(text = raw)
                     }
                 }
-                applyParsedResponseText(rawText, displayName)
+                applyParsedResponseText(
+                    rawText = extracted.text,
+                    sourceLabel = displayName,
+                    greenCorrectAnswers = extracted.greenCorrectAnswers
+                )
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -136,14 +143,18 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
                 val displayName = container.fileManager.queryDisplayName(uri) ?: "Scanned_Sheet_Photo"
-                val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 1800)
+                val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 2000)
                     ?: throw IllegalStateException("Could not load selected photo.")
-                val ocrText = try {
-                    OcrEngine.recognizeBitmap(bmp, OcrLanguage.ENGLISH_LATIN).fullText
+                val extracted = try {
+                    ExamDocumentExtractor.extractImageWithHighlights(bmp, detectGreenHighlights = true)
                 } finally {
-                    bmp.recycle()
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
-                applyParsedResponseText(ocrText, displayName)
+                applyParsedResponseText(
+                    rawText = extracted.text,
+                    sourceLabel = displayName,
+                    greenCorrectAnswers = extracted.greenCorrectAnswers
+                )
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -167,13 +178,30 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
             try {
                 val displayName = container.fileManager.queryDisplayName(uri) ?: "AnswerKey"
-                val rawText = if (displayName.endsWith(".pdf", ignoreCase = true)) {
-                    val imported = container.fileManager.importUriToDocuments(uri, "pdf")
-                    extractTextFromPdfWithOcrFallback(imported.file)
-                } else {
-                    withContext(Dispatchers.IO) {
-                        container.appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                            ?: throw IllegalStateException("Unable to read answer key file.")
+                val lowerName = displayName.lowercase(Locale.US)
+                val mimeType = container.appContext.contentResolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+
+                val rawText = when {
+                    lowerName.endsWith(".pdf") || mimeType == "application/pdf" -> {
+                        val imported = container.fileManager.importUriToDocuments(uri, "pdf")
+                        ExamDocumentExtractor.extractPdfWithHighlights(imported.file, detectGreenHighlights = false).text
+                    }
+                    lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
+                        lowerName.endsWith(".png") || lowerName.endsWith(".webp") ||
+                        mimeType.startsWith("image/") -> {
+                        val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 2000)
+                            ?: throw IllegalStateException("Could not decode answer key image.")
+                        try {
+                            ExamDocumentExtractor.extractImageWithHighlights(bmp, detectGreenHighlights = false).text
+                        } finally {
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                    }
+                    else -> {
+                        withContext(Dispatchers.IO) {
+                            container.appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                                ?: throw IllegalStateException("Unable to read answer key file.")
+                        }
                     }
                 }
                 applyAnswerKeyTextInternal(rawText, displayName)
@@ -240,9 +268,15 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
         }
     }
 
-    private suspend fun applyParsedResponseText(rawText: String, sourceLabel: String) {
+    private suspend fun applyParsedResponseText(
+        rawText: String,
+        sourceLabel: String,
+        greenCorrectAnswers: Map<Int, String> = emptyMap()
+    ) {
         val result = withContext(Dispatchers.Default) {
-            ExamResponseParser.parseResponseSheetFull(rawText)
+            val base = ExamResponseParser.parseResponseSheetFull(rawText)
+            val mergedQuestions = ExamResponseParser.applyGreenDetectedAnswers(base.questions, greenCorrectAnswers)
+            base.copy(questions = mergedQuestions)
         }
         val parsed = result.questions
         if (parsed.isEmpty()) {
@@ -258,11 +292,15 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
         }
 
         val missingKeyCount = parsed.count { it.outcome == QuestionOutcome.KEY_MISSING }
+        val greenUsedCount = greenCorrectAnswers.count { (qNum, _) ->
+            parsed.any { it.number == qNum && it.outcome != QuestionOutcome.KEY_MISSING }
+        }
+        val greenNote = if (greenUsedCount > 0) " • Auto-detected $greenUsedCount green-highlighted keys" else ""
         val presetNote = result.recommendedPreset?.let { " • Auto-selected ${it.label}" }.orEmpty()
         val statusMsg = if (missingKeyCount > 0) {
-            "Parsed ${parsed.size} questions ($missingKeyCount need official key)$presetNote"
+            "Parsed ${parsed.size} questions ($missingKeyCount No Key)$greenNote$presetNote"
         } else {
-            "Analyzed ${parsed.size} questions offline from $sourceLabel$presetNote"
+            "Analyzed ${parsed.size} questions offline from $sourceLabel$greenNote$presetNote"
         }
 
         _uiState.update { state ->
@@ -286,27 +324,6 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
                     lastExportedPdfDocId = null
                 )
             )
-        }
-    }
-
-    private suspend fun extractTextFromPdfWithOcrFallback(pdfFile: File): String {
-        val directText = withContext(Dispatchers.IO) {
-            runCatching {
-                PDDocument.load(pdfFile).use { doc ->
-                    // sortByPosition = true preserves tabular columns & reading order in BSEB STET / L&T EduTech / TCS iON PDFs
-                    val stripper = PDFTextStripper().apply {
-                        sortByPosition = true
-                    }
-                    stripper.getText(doc).trim()
-                }
-            }.getOrDefault("")
-        }
-        return if (directText.length >= 25) {
-            directText
-        } else {
-            val (ocrText, pages) = OcrEngine.recognizePdfPages(pdfFile, OcrLanguage.ENGLISH_LATIN, maxPages = 16)
-            pages.forEach { (bmp, _) -> if (!bmp.isRecycled) bmp.recycle() }
-            ocrText
         }
     }
 
@@ -417,6 +434,117 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
                 }
             }
         }
+    }
+
+    fun exportScorecardPdfToSaf(destUri: Uri) {
+        val state = _uiState.value
+        val scorecard = state.scorecard ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
+            try {
+                val baseName = buildExportBaseName(state)
+                val localDest = container.fileManager.createUniqueFile(container.fileManager.documentsDir, baseName, "pdf")
+                val pages = ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, localDest)
+                withContext(Dispatchers.IO) {
+                    container.appContext.contentResolver.openOutputStream(destUri)?.use { out ->
+                        localDest.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Could not write PDF to chosen location.")
+                }
+                val savedDoc = container.repository.registerLocalFile(
+                    file = localDest,
+                    displayName = localDest.name,
+                    mimeType = "application/pdf",
+                    pageCount = pages
+                )
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        statusMessage = "Downloaded Scorecard PDF to device & saved in SF PDF Tools",
+                        lastExportedPdfDocId = savedDoc.id
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Failed to download scorecard PDF.")
+                }
+            }
+        }
+    }
+
+    fun exportScorecardPngToSaf(destUri: Uri) {
+        val state = _uiState.value
+        val scorecard = state.scorecard ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
+            try {
+                val baseName = buildExportBaseName(state)
+                val localDest = container.fileManager.createUniqueFile(container.fileManager.documentsDir, baseName, "png")
+                ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, localDest)
+                withContext(Dispatchers.IO) {
+                    container.appContext.contentResolver.openOutputStream(destUri)?.use { out ->
+                        localDest.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Could not write PNG image to chosen location.")
+                }
+                container.repository.registerLocalFile(
+                    file = localDest,
+                    displayName = localDest.name,
+                    mimeType = "image/png",
+                    pageCount = 1
+                )
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        statusMessage = "Saved Scorecard PNG image to device & SF PDF Tools"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Failed to save scorecard PNG.")
+                }
+            }
+        }
+    }
+
+    fun suggestedExportFileName(extension: String): String {
+        val cleanBase = buildExportBaseName(_uiState.value)
+            .replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .ifBlank { "Exam_Scorecard" }
+        return "$cleanBase.$extension"
+    }
+
+    fun buildScorecardShareSummary(): String {
+        val card = _uiState.value.scorecard ?: return ""
+        val details = card.candidateDetails
+        return buildString {
+            appendLine("📊 ${card.examTitle}")
+            if (details.conductingBoard.isNotBlank()) appendLine("Board: ${details.conductingBoard}")
+            if (details.candidateName.isNotBlank()) appendLine("Candidate: ${details.candidateName}")
+            if (details.rollNumber.isNotBlank()) appendLine("Roll No.: ${details.rollNumber}")
+            if (details.subjectPaperBatch.isNotBlank()) appendLine("Subject/Shift: ${details.subjectPaperBatch}")
+            appendLine()
+            appendLine("🏆 Net Score: ${formatMarksCompact(card.netScore)} / ${formatMarksCompact(card.maxPossibleScore)} (${String.format(Locale.US, "%.1f%%", card.percentage)})")
+            appendLine("🎯 Accuracy: ${String.format(Locale.US, "%.1f%%", card.accuracyPercent)}")
+            appendLine("✅ Correct: ${card.correct} | ❌ Wrong: ${card.wrong} | ⚪ Unattempted: ${card.unattempted}")
+            if (card.bonus > 0 || card.keyMissing > 0) {
+                appendLine("⭐ Bonus/Drop: ${card.bonus} | ❓ No Key: ${card.keyMissing}")
+            }
+            appendLine("Marking: ${card.markingScheme.preset.label} (+${formatMarksCompact(card.positiveTotal)} / -${formatMarksCompact(card.negativeDeduction)})")
+            if (card.sections.size > 1) {
+                appendLine()
+                appendLine("Section-Wise Summary:")
+                card.sections.forEach { sec ->
+                    appendLine("• ${sec.sectionName}: ${formatMarksCompact(sec.netScore)}/${formatMarksCompact(sec.maxScore)} (C:${sec.correct}, W:${sec.wrong}, U:${sec.unattempted})")
+                }
+            }
+            appendLine()
+            append("Generated 100% offline with SF PDF Tools")
+        }
+    }
+
+    fun showStatusMessage(message: String) {
+        _uiState.update { it.copy(statusMessage = message, errorMessage = null) }
     }
 
     private fun buildExportBaseName(state: ExamAnalyzerUiState): String {

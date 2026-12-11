@@ -1,5 +1,8 @@
 package com.example.examanalyzer
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +102,8 @@ fun ExamAnalyzerScreen(
     var showEditDetailsDialog by remember { mutableStateOf(false) }
     var editingQuestion by remember { mutableStateOf<ExamQuestionItem?>(null) }
     var showAddQuestionDialog by remember { mutableStateOf(false) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
 
     var customPosInput by remember(state.markingScheme.positiveMarks) {
         mutableStateOf(formatMarksCompact(state.markingScheme.positiveMarks))
@@ -107,7 +112,11 @@ fun ExamAnalyzerScreen(
         mutableStateOf(formatMarksCompact(state.markingScheme.negativeMarks))
     }
 
-    // SAF Picker for Response Sheet (PDF / HTML / TXT)
+    val allSupportedExamMimeTypes = remember {
+        arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "image/*", "*/*")
+    }
+
+    // SAF Picker for Response Sheet (PDF / HTML / Image / CSV / TXT)
     val sheetFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -122,13 +131,30 @@ fun ExamAnalyzerScreen(
         vm.importResponseSheetFromImageUri(uri)
     }
 
-    // SAF Picker for Optional Official Answer Key (PDF / TXT / CSV)
+    // SAF Picker for Optional Official Answer Key (PDF / HTML / Image / CSV / TXT)
     val keyFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             context.takePersistableReadPermissionSafe(uri)
             vm.importAnswerKeyFromUri(uri)
+        }
+    }
+
+    // SAF CreateDocument Launchers for Direct Device Download (PDF / PNG)
+    val downloadPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            vm.exportScorecardPdfToSaf(uri)
+        }
+    }
+
+    val downloadPngLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        if (uri != null) {
+            vm.exportScorecardPngToSaf(uri)
         }
     }
 
@@ -139,10 +165,9 @@ fun ExamAnalyzerScreen(
             QuestionFilter.ALL -> state.questions
             QuestionFilter.WRONG -> state.questions.filter { it.outcome == QuestionOutcome.WRONG }
             QuestionFilter.CORRECT -> state.questions.filter { it.outcome == QuestionOutcome.CORRECT }
-            QuestionFilter.UNATTEMPTED -> state.questions.filter {
-                it.outcome == QuestionOutcome.UNATTEMPTED || it.outcome == QuestionOutcome.KEY_MISSING
-            }
+            QuestionFilter.UNATTEMPTED -> state.questions.filter { it.outcome == QuestionOutcome.UNATTEMPTED }
             QuestionFilter.BONUS -> state.questions.filter { it.outcome == QuestionOutcome.BONUS }
+            QuestionFilter.NO_KEY -> state.questions.filter { it.outcome == QuestionOutcome.KEY_MISSING }
         }
     }
 
@@ -151,17 +176,31 @@ fun ExamAnalyzerScreen(
             QuestionFilter.ALL to state.questions.size,
             QuestionFilter.WRONG to state.questions.count { it.outcome == QuestionOutcome.WRONG },
             QuestionFilter.CORRECT to state.questions.count { it.outcome == QuestionOutcome.CORRECT },
-            QuestionFilter.UNATTEMPTED to state.questions.count {
-                it.outcome == QuestionOutcome.UNATTEMPTED || it.outcome == QuestionOutcome.KEY_MISSING
-            },
-            QuestionFilter.BONUS to state.questions.count { it.outcome == QuestionOutcome.BONUS }
+            QuestionFilter.UNATTEMPTED to state.questions.count { it.outcome == QuestionOutcome.UNATTEMPTED },
+            QuestionFilter.BONUS to state.questions.count { it.outcome == QuestionOutcome.BONUS },
+            QuestionFilter.NO_KEY to state.questions.count { it.outcome == QuestionOutcome.KEY_MISSING }
         )
+    }
+
+    fun copyScorecardSummary(customMessage: String = "Scorecard summary copied to clipboard!") {
+        val summary = vm.buildScorecardShareSummary()
+        if (summary.isNotBlank()) {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Exam Scorecard Summary", summary))
+            vm.showStatusMessage(customMessage)
+        }
     }
 
     fun shareScorecard(asPng: Boolean) {
         vm.exportScorecardForShare(asPng) { file, mime ->
             val shareIntent = container.fileManager.createShareIntent(file, mime)
-            context.startActivity(Intent.createChooser(shareIntent, "Share Exam Scorecard"))
+            val launched = runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, "Share Exam Scorecard"))
+            }.isSuccess
+            if (!launched) {
+                if (asPng) vm.exportScorecardToPng() else vm.exportScorecardToPdf()
+                copyScorecardSummary("Share app unavailable — saved scorecard & copied summary to clipboard!")
+            }
         }
     }
 
@@ -267,14 +306,12 @@ fun ExamAnalyzerScreen(
                     )
                 }
 
-                // 2. Hero Score Summary Card (Total / Max, %, Accuracy, 4 Pills, Save/Share PDF & PNG)
+                // 2. Hero Score Summary Card (Total / Max, %, Accuracy, Status Pills, Top Download & Share)
                 item {
                     ScorecardSummaryHeroCard(
                         scorecard = activeScorecard,
-                        onSavePdf = vm::exportScorecardToPdf,
-                        onSavePng = vm::exportScorecardToPng,
-                        onSharePdf = { shareScorecard(asPng = false) },
-                        onSharePng = { shareScorecard(asPng = true) }
+                        onDownloadScorecard = { showDownloadDialog = true },
+                        onShareScorecard = { showShareDialog = true }
                     )
                 }
 
@@ -317,7 +354,7 @@ fun ExamAnalyzerScreen(
                         lavenderBorder = lavenderBorder,
                         title = "Load Another Response Sheet",
                         onUploadFile = {
-                            sheetFileLauncher.launch(arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "*/*"))
+                            sheetFileLauncher.launch(allSupportedExamMimeTypes)
                         },
                         onPhotoOcr = launchSheetPhotoPicker,
                         onLocalPdf = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
@@ -330,7 +367,7 @@ fun ExamAnalyzerScreen(
                         purpleAccent = purpleAccent,
                         title = "Official Answer Key (Optional)",
                         onUploadKey = {
-                            keyFileLauncher.launch(arrayOf("application/pdf", "text/plain", "text/csv", "*/*"))
+                            keyFileLauncher.launch(allSupportedExamMimeTypes)
                         },
                         onPasteKey = { showPasteKeyDialog = true }
                     )
@@ -381,6 +418,14 @@ fun ExamAnalyzerScreen(
                         onEdit = { editingQuestion = item }
                     )
                 }
+
+                // 7. Prominent Bottom Download & Share Scorecard Action Bar
+                item {
+                    ScorecardBottomActionBar(
+                        onDownloadScorecard = { showDownloadDialog = true },
+                        onShareScorecard = { showShareDialog = true }
+                    )
+                }
             } else {
                 // Empty / Setup State
                 item {
@@ -391,7 +436,7 @@ fun ExamAnalyzerScreen(
                         lavenderBorder = lavenderBorder,
                         title = "1. Load Exam Response Sheet",
                         onUploadFile = {
-                            sheetFileLauncher.launch(arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "*/*"))
+                            sheetFileLauncher.launch(allSupportedExamMimeTypes)
                         },
                         onPhotoOcr = launchSheetPhotoPicker,
                         onLocalPdf = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
@@ -405,7 +450,7 @@ fun ExamAnalyzerScreen(
                         purpleAccent = purpleAccent,
                         title = "2. Official Answer Key (Optional)",
                         onUploadKey = {
-                            keyFileLauncher.launch(arrayOf("application/pdf", "text/plain", "text/csv", "*/*"))
+                            keyFileLauncher.launch(allSupportedExamMimeTypes)
                         },
                         onPasteKey = { showPasteKeyDialog = true }
                     )
@@ -448,9 +493,9 @@ fun ExamAnalyzerScreen(
                         ) {
                             Text("How It Works (100% Offline)", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "• Supports tabular CBT response sheets including BSEB STET, L&T EduTech, TCS iON, NTA UGC NET, RRB, SSC, JEE/NEET, UPSC & IBPS (PDF, HTML, TXT, or Photo OCR).\n" +
-                                    "• Automatically strips watermarks, stitches multi-page questions, extracts Candidate & Exam metadata, and detects multi-correct or Bonus/Dropped questions.\n" +
-                                    "• Generates an official Scorecard with Section-Wise Performance table and Question-Wise Audit, exportable as crisp A4 PDF or PNG.",
+                                "• Evaluates PDF, saved webpage HTML, Photos/Images (offline OCR), CSV/TXT & pasted text for BSEB STET, Examina Infotech, TCS iON, NTA, RRB, SSC, JEE/NEET, UPSC & IBPS.\n" +
+                                    "• Automatically detects green-highlighted answers in color-coded PDFs, HTML & photos, maps NTA Option IDs, and supports Bonus/Dropped (*) & multi-correct keys.\n" +
+                                    "• Generates a complete Scorecard with Section-Wise Performance and Question-Wise Audit—ready to Download (PDF/PNG) or Share instantly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -469,6 +514,30 @@ fun ExamAnalyzerScreen(
 
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    // Download Scorecard Format Dialog (PDF / PNG / Quick Save)
+    if (showDownloadDialog) {
+        ScorecardDownloadFormatDialog(
+            onDismiss = { showDownloadDialog = false },
+            onDownloadPdfToDevice = {
+                downloadPdfLauncher.launch(vm.suggestedExportFileName("pdf"))
+            },
+            onDownloadPngToDevice = {
+                downloadPngLauncher.launch(vm.suggestedExportFileName("png"))
+            },
+            onQuickSavePdfInApp = vm::exportScorecardToPdf
+        )
+    }
+
+    // Share Scorecard Format Dialog (PDF / PNG / Copy Summary)
+    if (showShareDialog) {
+        ScorecardShareFormatDialog(
+            onDismiss = { showShareDialog = false },
+            onSharePdf = { shareScorecard(asPng = false) },
+            onSharePng = { shareScorecard(asPng = true) },
+            onCopySummary = ::copyScorecardSummary
+        )
     }
 
     // Edit Candidate & Exam Details Dialog
@@ -713,7 +782,7 @@ private fun ResponseSheetUploadCard(
                     Text(title, style = MaterialTheme.typography.titleMedium)
                     Text(
                         sourceFileName?.let { "Loaded: $it" }
-                            ?: "Supports CBT PDF (STET, TCS iON, NTA), HTML, TXT, or Photo OCR",
+                            ?: "Supports PDF, HTML, Image/Photo OCR, CSV/TXT & Pasted Text",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

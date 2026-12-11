@@ -1,5 +1,7 @@
 package com.example.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -45,8 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BrandDarkBorder
@@ -60,44 +68,49 @@ import com.example.ui.theme.SoftLavenderCardBg
 import com.example.ui.theme.SoftLavenderCardBorder
 import com.example.ui.theme.sfHeadingColor
 
+private const val DEVELOPER_EMAIL = "zameeralam121@gmail.com"
+private const val ONLINE_PRIVACY_POLICY_URL = "https://sfpdftools.blogspot.com/p/privacy-policy.html"
+
 private data class LegalSection(
     val number: String,
     val title: String,
-    val body: String
+    val body: String,
+    val contactEmail: String? = null,
+    val policyUrl: String? = null
 )
 
 private val privacyPolicySections = listOf(
     LegalSection(
         number = "1",
         title = "Overview",
-        body = "SF PDF Tools is built with a privacy-first, offline-first architecture. We respect your privacy and are committed to keeping your personal documents secure. This Privacy Policy explains how SF PDF Tools handles your data when you use the app."
+        body = "SF PDF Tools: Edit, Scan & Sign is built with a privacy-first, offline-first architecture. We respect your privacy and do not collect, sell, or share personal user documents. This Privacy Policy explains how SF PDF Tools handles your data when you use the app."
     ),
     LegalSection(
         number = "2",
         title = "Local & Offline File Processing",
-        body = "All PDF editing, document scanning, OCR text extraction, watermarking, file merging/splitting, and exam response sheet evaluations happen locally on your Android device. We do not upload, store, or view your PDFs, scanned images, signatures, or scorecards on any external developer server."
+        body = "All PDF editing, document scanning, OCR text extraction, watermarking, file merging/splitting, photo/signature resizing, and exam response sheet evaluations run locally on your Android device without uploading files to any developer server. We do not store or view your PDFs, scanned images, signatures, or scorecards externally."
     ),
     LegalSection(
         number = "3",
         title = "App Permissions & Usage",
-        body = "• Camera Permission: Used strictly when you open the Document Scanner or Photo OCR tool to capture pages or images.\n\n" +
-            "• Files & Photo Picker (Storage Access Framework): Used solely to open the specific PDFs or photos you choose and save edited files back to your device.\n\n" +
-            "• Biometric Authentication: Used only via Android's system BiometricPrompt when you enable Biometric Unlock for the app or Private Vault. We never access, read, or store your fingerprint or face data."
+        body = "• Camera Permission: Used strictly when opening the Document Scanner or Photo OCR tool to capture pages or images.\n\n" +
+            "• Files & Photo Picker (Storage Access Framework): Used solely to open user-selected PDFs or images and save edited files back to the device.\n\n" +
+            "• Biometric Authentication: Used only via Android's system BiometricPrompt when Biometric Unlock is enabled; fingerprint or face data is never accessed or stored by the app."
     ),
     LegalSection(
         number = "4",
         title = "App PIN Lock & Local Preferences",
-        body = "If you enable App PIN Lock, your PIN is stored securely on your device using cryptographic hashing/encrypted local storage. Your recent file list, favorites, and Private Vault records stay strictly on your device and are permanently removed if you clear app data or uninstall the app."
+        body = "If you enable App PIN Lock, your PIN is stored locally on your device using cryptographic hashing/encrypted storage. Your recent files, favorites, and Private Vault records stay strictly on the device until cleared or uninstalled."
     ),
     LegalSection(
         number = "5",
         title = "Optional Online Features",
-        body = "Core PDF tools, scanner, offline OCR, and exam evaluation work offline without sending file contents over the internet. If you voluntarily use an optional online AI feature, only the specific text query you submit is transmitted securely to process your request."
+        body = "Core tools work offline without uploading your files over the internet. Only if you voluntarily trigger an optional online AI feature is that specific query transmitted securely to process your request."
     ),
     LegalSection(
         number = "6",
         title = "Your Data Control",
-        body = "You remain in complete control of your documents at all times. You can delete individual files inside the app, clear temporary cache from Settings, or remove all app data via Android App Settings."
+        body = "You remain in complete control of your documents at all times. You can delete files inside the app, clear cache from Settings, or erase all data via Android App Settings anytime."
     ),
     LegalSection(
         number = "7",
@@ -107,7 +120,9 @@ private val privacyPolicySections = listOf(
     LegalSection(
         number = "8",
         title = "Developer Contact",
-        body = "Developer: Shahjad Ansari\nSupport: Available via the SF PDF Tools app listing on Google Play Store."
+        body = "Developer: Shahjad Ansari",
+        contactEmail = DEVELOPER_EMAIL,
+        policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
 
@@ -150,7 +165,9 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "8",
         title = "Contact Information",
-        body = "Developer: Shahjad Ansari\nSupport: Available via the SF PDF Tools app listing on Google Play Store."
+        body = "Developer: Shahjad Ansari\nSupport: Available for SF PDF Tools via developer email.",
+        contactEmail = DEVELOPER_EMAIL,
+        policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
 
@@ -161,6 +178,8 @@ fun PrivacyPolicyTermsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var selectedTab by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
@@ -279,7 +298,7 @@ fun PrivacyPolicyTermsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = if (selectedTab == 0) {
-                                        "Privacy Policy for SF PDF Tools"
+                                        "Privacy Policy for SF PDF Tools: Edit, Scan & Sign"
                                     } else {
                                         "Terms & Conditions for SF PDF Tools"
                                     },
@@ -291,7 +310,7 @@ fun PrivacyPolicyTermsScreen(
                                     text = if (selectedTab == 0) {
                                         "Effective Date: December 11, 2026 | Developer: Shahjad Ansari"
                                     } else {
-                                        "Effective Date: December 11, 2026"
+                                        "Effective Date: December 11, 2026 | Developer: Shahjad Ansari"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = subtitleColor
@@ -328,6 +347,75 @@ fun PrivacyPolicyTermsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 21.sp
                             )
+                            section.contactEmail?.let { email ->
+                                val linkColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            runCatching {
+                                                val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                                                    data = Uri.parse("mailto:$email")
+                                                }
+                                                context.startActivity(mailIntent)
+                                            }
+                                        }
+                                        .testTag("legal_contact_email_${selectedTab}"),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            append("Email: ")
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = linkColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textDecoration = TextDecoration.Underline
+                                                )
+                                            ) {
+                                                append(email)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 21.sp
+                                    )
+                                }
+                            }
+                            section.policyUrl?.let { url ->
+                                val linkColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            runCatching { uriHandler.openUri(url) }
+                                        }
+                                        .testTag("legal_online_policy_url_${selectedTab}"),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            append("Online Policy: ")
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = linkColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textDecoration = TextDecoration.Underline
+                                                )
+                                            ) {
+                                                append(url)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 21.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -22,7 +22,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -422,15 +425,14 @@ fun EditCandidateDetailsDialog(
 
 /**
  * Prominent Hero Score Summary Card with Total Score / Max Marks, Percentage, Accuracy,
- * 4 status pills (Correct / Wrong / Unattempted / Bonus), and Save/Share PDF & PNG buttons.
+ * status pills (Correct / Wrong / Unattempted / Bonus + optional No Key notice),
+ * and prominent top Download Scorecard & Share Scorecard buttons.
  */
 @Composable
 fun ScorecardSummaryHeroCard(
     scorecard: ExamScorecard,
-    onSavePdf: () -> Unit,
-    onSavePng: () -> Unit,
-    onSharePdf: () -> Unit,
-    onSharePng: () -> Unit,
+    onDownloadScorecard: () -> Unit,
+    onShareScorecard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -533,89 +535,337 @@ fun ScorecardSummaryHeroCard(
                 }
 
                 Text(
-                    text = "${scorecard.markingScheme.preset.label}  •  +${formatMarksCompact(scorecard.positiveTotal)} / -${formatMarksCompact(scorecard.negativeDeduction)}  •  Attempted ${scorecard.attempted}/${scorecard.totalQuestions}",
+                    text = buildString {
+                        append(scorecard.markingScheme.preset.label)
+                        append("  •  +")
+                        append(formatMarksCompact(scorecard.positiveTotal))
+                        append(" / -")
+                        append(formatMarksCompact(scorecard.negativeDeduction))
+                        append("  •  Attempted ")
+                        append(scorecard.attempted)
+                        append("/")
+                        append(scorecard.totalQuestions)
+                        if (scorecard.keyMissing > 0) {
+                            append("  •  No Key: ")
+                            append(scorecard.keyMissing)
+                        }
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = PureWhite.copy(alpha = 0.92f)
                 )
 
-                // Export & Share Action Buttons (Save PDF / Save PNG / Share PDF / Share PNG)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Top Prominent Action Buttons: Download Scorecard & Share Scorecard
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onDownloadScorecard,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PureWhite,
+                            contentColor = ExamPurple700
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("exam_top_download_scorecard_btn")
                     ) {
-                        Button(
-                            onClick = onSavePdf,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PureWhite,
-                                contentColor = ExamPurple700
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("exam_export_scorecard_pdf_btn")
-                        ) {
-                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save PDF", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                        Button(
-                            onClick = onSavePng,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PureWhite.copy(alpha = 0.18f),
-                                contentColor = PureWhite
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("exam_export_scorecard_png_btn")
-                        ) {
-                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save PNG", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Download",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = onShareScorecard,
+                        border = BorderStroke(1.2.dp, PureWhite.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = PureWhite.copy(alpha = 0.14f),
+                            contentColor = PureWhite
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("exam_top_share_scorecard_btn")
                     ) {
-                        OutlinedButton(
-                            onClick = onSharePdf,
-                            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PureWhite),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 44.dp)
-                                .testTag("exam_share_scorecard_pdf_btn")
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share PDF", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onSharePng,
-                            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PureWhite),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 44.dp)
-                                .testTag("exam_share_scorecard_png_btn")
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share PNG", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Share",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Prominent Bottom Action Bar displayed at the bottom of the generated Scorecard
+ * for one-tap Download Scorecard (PDF / PNG) and Share Scorecard (WhatsApp / Telegram / Email / Copy).
+ */
+@Composable
+fun ScorecardBottomActionBar(
+    onDownloadScorecard: () -> Unit,
+    onShareScorecard: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val darkSurface = MaterialTheme.colorScheme.background.red < 0.2f
+    val containerBg = if (darkSurface) ExamPurpleDarkSurface else ExamLavender50
+    val borderCol = if (darkSurface) ExamPurple600.copy(alpha = 0.6f) else ExamLavender200
+    val accent = if (darkSurface) ExamLavender400 else ExamPurple700
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = containerBg,
+        border = BorderStroke(1.dp, borderCol),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("exam_bottom_scorecard_actions")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Export or Share Your Scorecard",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onDownloadScorecard,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ExamPurple600,
+                        contentColor = PureWhite
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("exam_bottom_download_scorecard_btn")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Download Scorecard", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onShareScorecard,
+                    border = BorderStroke(1.2.dp, accent.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("exam_bottom_share_scorecard_btn")
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share Scorecard", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean format chooser dialog for "Download Scorecard" (PDF or PNG to device or quick save).
+ */
+@Composable
+fun ScorecardDownloadFormatDialog(
+    onDismiss: () -> Unit,
+    onDownloadPdfToDevice: () -> Unit,
+    onDownloadPngToDevice: () -> Unit,
+    onQuickSavePdfInApp: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Download Scorecard",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Choose how you would like to save your offline Exam Scorecard:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.PictureAsPdf,
+                    title = "Download as PDF",
+                    subtitle = "Save complete A4 scorecard with section table & audit to device",
+                    testTag = "exam_dialog_download_pdf_btn",
+                    onClick = {
+                        onDismiss()
+                        onDownloadPdfToDevice()
+                    }
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.Image,
+                    title = "Save as PNG Image",
+                    subtitle = "High-resolution scorecard image ready for gallery & printing",
+                    testTag = "exam_dialog_download_png_btn",
+                    onClick = {
+                        onDismiss()
+                        onDownloadPngToDevice()
+                    }
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.FolderSpecial,
+                    title = "Quick Save PDF to SF PDF Tools",
+                    subtitle = "Instant save inside Documents/SF PDF Tools library",
+                    testTag = "exam_dialog_quicksave_pdf_btn",
+                    onClick = {
+                        onDismiss()
+                        onQuickSavePdfInApp()
+                    }
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * Clean format chooser dialog for "Share Scorecard" (PDF, PNG, or Copy Summary).
+ */
+@Composable
+fun ScorecardShareFormatDialog(
+    onDismiss: () -> Unit,
+    onSharePdf: () -> Unit,
+    onSharePng: () -> Unit,
+    onCopySummary: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Share Scorecard",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Share directly via WhatsApp, Telegram, Email, or copy text summary:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.PictureAsPdf,
+                    title = "Share as PDF",
+                    subtitle = "Send complete multi-page scorecard PDF attachment",
+                    testTag = "exam_dialog_share_pdf_btn",
+                    onClick = {
+                        onDismiss()
+                        onSharePdf()
+                    }
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.Image,
+                    title = "Share as PNG Image",
+                    subtitle = "Best for quick sharing on WhatsApp & Telegram",
+                    testTag = "exam_dialog_share_png_btn",
+                    onClick = {
+                        onDismiss()
+                        onSharePng()
+                    }
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.ContentCopy,
+                    title = "Copy Scorecard Summary",
+                    subtitle = "Copy formatted score, accuracy & section breakdown text",
+                    testTag = "exam_dialog_copy_summary_btn",
+                    onClick = {
+                        onDismiss()
+                        onCopySummary()
+                    }
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ScorecardFormatOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val darkSurface = MaterialTheme.colorScheme.background.red < 0.2f
+    val rowBg = if (darkSurface) ExamPurpleDarkSurface else ExamLavender50
+    val borderCol = if (darkSurface) ExamPurple600.copy(alpha = 0.55f) else ExamLavender200
+    val iconTint = if (darkSurface) ExamLavender400 else ExamPurple700
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = rowBg,
+        border = BorderStroke(1.dp, borderCol),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ExamPurple600.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -910,7 +1160,7 @@ fun QuestionAuditCard(
             Icons.Filled.HelpOutline,
             AmberGold,
             if (darkSurface) AmberGold.copy(alpha = 0.18f) else AmberSoft,
-            "Needs Key"
+            "No Key"
         )
     }
 

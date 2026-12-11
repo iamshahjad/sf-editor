@@ -21,6 +21,6 @@
     <string name="privacy_offline_badge">100% Offline • Local Storage</string>
     <string name="ai_privacy_disclosure">Online AI Assistant is completely optional. Only the document text you explicitly select is sent to Gemini via Firebase AI Logic. No files are uploaded automatically.</string>
     <string name="signature_legal_notice">Electronic signatures created here are visual/image-based signatures embedded into the PDF, distinct from certificate-backed PKI digital signatures.</string>
-    <string name="settings_footer_version">SF PDF Tools • v1.0</string>
+    <string name="settings_footer_version">SF PDF Tools • v1.1</string>
     <string name="settings_footer_developer">Developed by Shahjad Ansari</string>
 </resources>

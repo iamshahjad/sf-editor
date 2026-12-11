@@ -589,7 +589,7 @@ fun SettingsScreen(
 
             CompactRowDivider()
 
-            // Row 2: About SF PDF Tools • v1.0 (Expandable Accordion — Default Collapsed)
+            // Row 2: About SF PDF Tools • v1.1 (Expandable Accordion — Default Collapsed)
             val aboutArrowRotation by animateFloatAsState(
                 targetValue = if (aboutExpanded) 180f else 0f,
                 animationSpec = tween(220),
@@ -613,7 +613,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "About SF PDF Tools • v1.0",
+                            text = "About SF PDF Tools • v1.1",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = sfHeadingColor(),
