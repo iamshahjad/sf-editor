@@ -19,31 +19,34 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Build Release APK
+      - name: Generate Release Keystore
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease
-
-      - name: Align & Sign Release APK
-        run: |
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)"
-          RAW_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
-          echo "Found Release APK: $RAW_APK"
-          if [ -z "$RAW_APK" ]; then
-            echo "Error: Release APK nahi mili!"
-            exit 1
-          fi
-          rm -f release.jks aligned.apk app-release.apk
+          rm -f release.jks my-upload-key.jks
           keytool -genkeypair -v -keystore release.jks -alias sfpdfkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass 123456 -keypass 123456 \
             -dname "CN=Shahjad Ansari, OU=Dev, O=SF PDF Tools, L=Patna, S=Bihar, C=IN"
-          "$BUILD_TOOLS/zipalign" -p -f -v 4 "$RAW_APK" aligned.apk
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks release.jks --ks-pass pass:123456 \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out app-release.apk \
-            aligned.apk
+          cp release.jks my-upload-key.jks
+
+      - name: Build Signed Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$PWD/release.jks" \
+            -Pandroid.injected.signing.store.password="123456" \
+            -Pandroid.injected.signing.key.alias="sfpdfkey" \
+            -Pandroid.injected.signing.key.password="123456"
+
+      - name: Prepare & Verify Final Release APK
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)"
+          BUILT_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          echo "Found APK: $BUILT_APK"
+          if [ -z "$BUILT_APK" ]; then
+            echo "Error: Release APK nahi mili!"
+            exit 1
+          fi
+          cp "$BUILT_APK" app-release.apk
           "$BUILD_TOOLS/apksigner" verify --verbose app-release.apk
 
       - name: Upload Signed Release APK
