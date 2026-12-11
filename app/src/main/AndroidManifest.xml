@@ -85,6 +85,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Disabled activity-alias toggled briefly during "Set Now" to invalidate cached PDF default bindings -->
+        <activity-alias
+            android:name=".PdfDefaultResetAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity-alias>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

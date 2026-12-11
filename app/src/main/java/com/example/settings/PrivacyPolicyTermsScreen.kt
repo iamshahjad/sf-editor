@@ -69,53 +69,45 @@ private data class LegalSection(
 private val privacyPolicySections = listOf(
     LegalSection(
         number = "1",
-        title = "Overview & Offline-First Commitment",
-        body = "SF Editor is designed as a privacy-first, offline document studio. Your scans, PDFs, signatures, exam response sheets, and edited documents remain strictly on your Android device. We believe your personal files belong exclusively to you and should never be uploaded to external servers without your explicit action."
+        title = "Overview",
+        body = "SF Editor is built with a privacy-first, offline-first architecture. We respect your privacy and are committed to keeping your personal documents secure. This Privacy Policy explains how SF Editor handles your data when you use the app."
     ),
     LegalSection(
         number = "2",
-        title = "Data We Do NOT Collect",
-        body = "SF Editor does not require account creation or sign-in, does not display third-party behavioral advertising, and does not collect, sell, rent, or transmit your personal documents, scanned pages, signatures, PIN codes, biometric data, device identifiers, or browsing history to any developer server."
+        title = "Local & Offline File Processing",
+        body = "All PDF editing, document scanning, OCR text extraction, watermarking, file merging/splitting, and exam response sheet evaluations happen locally on your Android device. We do not upload, store, or view your PDFs, scanned images, signatures, or scorecards on any external developer server."
     ),
     LegalSection(
         number = "3",
-        title = "Document Processing & Local Storage",
-        body = "All core features—including the Document Scanner, PDF Viewer, interactive PDF Editor, Merge, Split, Compress, Watermark Studio, Lock/Unlock PDF, Metadata Editor, On-Device OCR, Photo & Signature Resizers, and the Exam Response Sheet Analyzer—run 100% locally on your device. Documents you save or import are stored inside your device's local app storage or the folder you choose through Android's System File Picker."
+        title = "App Permissions & Usage",
+        body = "• Camera Permission: Used strictly when you open the Document Scanner or Photo OCR tool to capture pages or images.\n\n" +
+            "• Files & Photo Picker (Storage Access Framework): Used solely to open the specific PDFs or photos you choose and save edited files back to your device.\n\n" +
+            "• Biometric Authentication: Used only via Android's system BiometricPrompt when you enable Biometric Unlock for the app or Private Vault. We never access, read, or store your fingerprint or face data."
     ),
     LegalSection(
         number = "4",
-        title = "Permissions We Request & Why",
-        body = "• Camera (CAMERA): Requested at runtime only when you open the Document Scanner to capture pages and detect document edges in real time.\n\n" +
-            "• Files & Photos (Android System File Picker / Photo Picker): SF Editor uses Android's zero-permission Storage Access Framework and Photo Picker so the app accesses only the specific files or photos you explicitly select.\n\n" +
-            "• Biometric Hardware (USE_BIOMETRIC): Used solely when you enable Biometric Unlock in Settings. Fingerprint or face verification is handled entirely by Android's secure system prompt; SF Editor never sees or stores your biometric template.\n\n" +
-            "• Internet (INTERNET): Used strictly if you choose to enable and invoke the Optional Online AI Document Assistant."
+        title = "App PIN Lock & Local Preferences",
+        body = "If you enable App PIN Lock, your PIN is stored securely on your device using cryptographic hashing/encrypted local storage. Your recent file list, favorites, and Private Vault records stay strictly on your device and are permanently removed if you clear app data or uninstall the app."
     ),
     LegalSection(
         number = "5",
-        title = "Optional Online AI Document Assistant",
-        body = "The Online AI Document Assistant is completely optional and disabled by default unless you choose to use it. When you explicitly tap an AI action (such as summarizing or analyzing selected text), only the text you specifically choose is sent securely via Firebase AI Logic to Google's Gemini service to generate your response. SF Editor never uploads your PDF library or documents automatically in the background."
+        title = "Optional Online Features",
+        body = "Core PDF tools, scanner, offline OCR, and exam evaluation work offline without sending file contents over the internet. If you voluntarily use an optional online AI feature, only the specific text query you submit is transmitted securely to process your request."
     ),
     LegalSection(
         number = "6",
-        title = "Security & Encryption",
-        body = "SF Editor protects sensitive records using industry-standard on-device security:\n" +
-            "• Private Vault files are encrypted locally using AES-256-GCM keys hardware-backed by the Android Keystore.\n" +
-            "• Your optional App PIN Lock is stored only as a salted PBKDF2-HMAC-SHA256 cryptographic hash—never in plain text.\n" +
-            "• Password-protected PDFs created with Lock PDF use standard PDF encryption locally on your device.\n" +
-            "• Temporary preview caches can be cleared at any time from Settings -> Clear Temporary Files."
+        title = "Your Data Control",
+        body = "You remain in complete control of your documents at all times. You can delete individual files inside the app, clear temporary cache from Settings, or remove all app data via Android App Settings."
     ),
     LegalSection(
         number = "7",
         title = "Children's Privacy",
-        body = "SF Editor does not knowingly collect personal information from children under the age of 13 (or the applicable age of digital consent in your jurisdiction). Because all core document tools operate offline without accounts or personal data collection, students and families can use the offline studio privately on their device."
+        body = "SF Editor is a general productivity utility and does not knowingly collect personal information from children under 13 years of age."
     ),
     LegalSection(
         number = "8",
-        title = "Changes to This Policy & Contact",
-        body = "This Privacy Policy may be updated when new features or platform compliance requirements are introduced. Any revisions will be reflected inside this built-in Privacy Policy screen with an updated Effective Date.\n\n" +
-            "Application: SF Editor (v1.0)\n" +
-            "Developer: Shahjad Ansari\n" +
-            "Effective Date: December 11, 2026"
+        title = "Developer Contact",
+        body = "Developer: Shahjad Ansari\nSupport: Available via the SF Editor app listing on Google Play Store."
     )
 )
 
@@ -123,42 +115,42 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "1",
         title = "Acceptance of Terms",
-        body = "By installing, opening, or using SF Editor, you agree to be bound by these Terms & Conditions. If you do not agree with these terms, please discontinue use of the application and uninstall it from your device."
+        body = "By installing or using SF Editor (\"the App\"), developed by Shahjad Ansari, you agree to be bound by these Terms & Conditions. If you do not agree, please discontinue using the App."
     ),
     LegalSection(
         number = "2",
-        title = "Free-to-Use License & Permitted Use",
-        body = "SF Editor grants you a personal, non-exclusive, non-transferable, revocable license to use the application free of charge for lawful personal, academic, and professional document management. You agree not to reverse engineer, redistribute modified builds claiming to be official SF Editor releases, or use the app for unlawful activities."
+        title = "Permitted Use & User Responsibility",
+        body = "You are granted a personal, non-exclusive, revocable license to use SF Editor on your Android device for lawful personal, educational, or professional document management. You confirm that you own or have legal permission to edit, watermark, unlock, or modify any document processed in the App."
     ),
     LegalSection(
         number = "3",
-        title = "User Responsibility for Documents & Content",
-        body = "You retain full ownership and responsibility for all PDFs, scanned images, watermarks, metadata edits, and documents you create, modify, lock, or share using SF Editor. Because SF Editor operates locally without cloud backup, you are solely responsible for maintaining backups of important files and remembering passwords applied via Lock PDF or App PIN Lock."
+        title = "Exam Response Sheet Analyzer Disclaimer",
+        body = "The Exam Response Sheet Analyzer and Scorecard generator are provided strictly as an unofficial self-assessment utility for students and candidates. While designed for high accuracy across exam formats, automated parsing of PDFs, HTML sheets, or OCR images may vary due to formatting or official answer key updates. Always verify your final marks and qualifying status against the official scorecard issued by the respective examination board or authority."
     ),
     LegalSection(
         number = "4",
-        title = "Electronic Signatures Notice",
-        body = "Signatures drawn or placed using SF Editor's Sign tool are visual/image-based electronic signatures embedded onto PDF pages for convenience. They are distinct from cryptographic PKI certificate-backed digital signatures. You are responsible for confirming whether a visual electronic signature meets the legal or institutional requirements of your specific document or jurisdiction."
+        title = "Document Backups & Password Responsibility",
+        body = "Always keep a backup of important files before compressing, deleting pages, or encrypting PDFs. If you set a PDF password using \"Lock PDF\" or enable \"App PIN Lock,\" please remember your credentials—because SF Editor operates offline without storing passwords on any server, lost or forgotten passwords or PINs cannot be recovered by the developer."
     ),
     LegalSection(
         number = "5",
-        title = "Exam Response Sheet Analyzer & Utility Tools Disclaimer",
-        body = "The Exam Response Sheet Analyzer, Photo/Signature Resizers, and OCR text extractor are provided as helpful self-evaluation and preparation utilities. Calculated scores, percentile estimates, and extracted text depend on the formatting and clarity of the uploaded files and should be treated as unofficial estimates. Always verify final scores, eligibility, and submission specifications directly with the official conducting examination board or authority."
+        title = "Intellectual Property",
+        body = "The SF Editor name, SF logo, interface design, custom graphics, and source code are the intellectual property of Shahjad Ansari. Unauthorized copying, reverse engineering, or redistribution of the App is prohibited."
     ),
     LegalSection(
         number = "6",
-        title = "Optional Online AI Features",
-        body = "If you choose to enable and use the Optional Online AI Document Assistant, AI-generated summaries, explanations, or suggestions are provided for informational convenience only and may occasionally contain inaccuracies. Always review AI output before relying on it for academic, legal, financial, or official purposes."
+        title = "Limitation of Liability",
+        body = "SF Editor is provided on an \"AS IS\" basis without warranties of any kind. To the maximum extent permitted by law, the developer shall not be liable for any indirect or incidental damages, including accidental file deletion, forgotten PDF passwords, or reliance on unofficial exam score estimates."
     ),
     LegalSection(
         number = "7",
-        title = "Open-Source Libraries & Intellectual Property",
-        body = "SF Editor incorporates trusted open-source and platform libraries in accordance with their respective licenses, including Apache PDFBox Android (Apache License 2.0), Google ML Kit On-Device OCR, and AndroidX Jetpack libraries (CameraX, Room, Biometric, Compose, and Navigation). All SF Editor branding, user interface designs, and original source code remain the intellectual property of the developer, Shahjad Ansari."
+        title = "Governing Law",
+        body = "These Terms & Conditions are governed by and construed in accordance with the laws of India."
     ),
     LegalSection(
         number = "8",
-        title = "Disclaimer of Warranties & Limitation of Liability",
-        body = "SF Editor is provided on an \"AS IS\" and \"AS AVAILABLE\" basis without warranties of any kind, whether express or implied, including merchantability, fitness for a particular purpose, or uninterrupted operation. To the maximum extent permitted by applicable law, the developer (Shahjad Ansari) shall not be liable for any indirect, incidental, special, or consequential damages, including data loss, forgotten PDF/PIN passwords, or formatting discrepancies arising from use of the application."
+        title = "Contact Information",
+        body = "Developer: Shahjad Ansari\nSupport: Available via the SF Editor app listing on Google Play Store."
     )
 )
 

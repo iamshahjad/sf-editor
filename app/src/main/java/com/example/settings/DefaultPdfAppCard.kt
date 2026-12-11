@@ -1,5 +1,6 @@
 package com.example.settings
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,7 +9,7 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,34 +17,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +52,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.ActiveGreenText
 import com.example.ui.theme.BrandDarkBorder
-import com.example.ui.theme.BrandDarkSurface
 import com.example.ui.theme.BrandDarkSurfaceVariant
 import com.example.ui.theme.BrandDarkTextSecondary
 import com.example.ui.theme.BrandSuccessDark
@@ -80,76 +65,58 @@ import com.example.ui.theme.sfHeadingColor
 import java.io.File
 import java.io.FileOutputStream
 
-const val DEFAULT_PDF_PROMPT_FILENAME = "sf_default_prompt.pdf"
+const val DEFAULT_PDF_SETUP_FILENAME = "sf_default_setup.pdf"
+private const val PDF_DEFAULT_RESET_ALIAS_CLASS = "com.example.PdfDefaultResetAlias"
 
-data class DefaultPdfHandlerInfo(
-    val isSfEditorDefault: Boolean,
-    val otherDefaultPackage: String? = null,
-    val otherDefaultAppName: String? = null
-)
-
-fun queryDefaultPdfHandler(context: Context): DefaultPdfHandlerInfo {
+/**
+ * Checks whether SF Editor is currently resolved as the system default PDF viewer
+ * via PackageManager.resolveActivity (ACTION_VIEW, application/pdf, MATCH_DEFAULT_ONLY).
+ */
+fun isSfEditorDefaultPdfApp(context: Context): Boolean {
     val pm = context.packageManager
     val checkIntent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(Uri.parse("content://sf_check/doc.pdf"), "application/pdf")
     }
-
-    val resolved = resolveDefaultPdfActivity(pm, checkIntent)
-    val pkg = resolved?.activityInfo?.packageName
-    if (pkg.isNullOrBlank()) {
-        return DefaultPdfHandlerInfo(isSfEditorDefault = false)
-    }
-    if (pkg == context.packageName) {
-        return DefaultPdfHandlerInfo(isSfEditorDefault = true)
-    }
-
-    val activityName = resolved.activityInfo?.name.orEmpty()
-    val isSystemChooser = pkg == "android" ||
-        pkg == "com.android.intentresolver" ||
-        pkg.contains("resolver", ignoreCase = true) ||
-        pkg.contains("chooser", ignoreCase = true) ||
-        activityName.contains("ResolverActivity", ignoreCase = true) ||
-        activityName.contains("ChooserActivity", ignoreCase = true)
-
-    if (isSystemChooser) {
-        return DefaultPdfHandlerInfo(isSfEditorDefault = false)
-    }
-
-    val appLabel = runCatching {
-        val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+    val resolved = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.resolveActivity(
+                checkIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
         } else {
             @Suppress("DEPRECATION")
-            pm.getApplicationInfo(pkg, 0)
+            pm.resolveActivity(checkIntent, PackageManager.MATCH_DEFAULT_ONLY)
         }
-        pm.getApplicationLabel(appInfo).toString()
-    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "existing PDF app"
+    }.getOrNull()
 
-    return DefaultPdfHandlerInfo(
-        isSfEditorDefault = false,
-        otherDefaultPackage = pkg,
-        otherDefaultAppName = appLabel
-    )
+    return resolved?.activityInfo?.packageName == context.packageName
 }
 
-private fun resolveDefaultPdfActivity(
-    pm: PackageManager,
-    intent: Intent
-) = runCatching {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        pm.resolveActivity(
-            intent,
-            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+/**
+ * Briefly toggles the disabled PdfDefaultResetAlias component enabled -> disabled with DONT_KILL_APP
+ * so Android invalidates any previously cached default PDF viewer binding without forcing the user
+ * to manually open App Info and clear defaults.
+ */
+private fun invalidateCachedDefaultPdfBinding(context: Context) {
+    runCatching {
+        val pm = context.packageManager
+        val aliasComponent = ComponentName(context.packageName, PDF_DEFAULT_RESET_ALIAS_CLASS)
+        pm.setComponentEnabledSetting(
+            aliasComponent,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
         )
-    } else {
-        @Suppress("DEPRECATION")
-        pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        pm.setComponentEnabledSetting(
+            aliasComponent,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
+        )
     }
-}.getOrNull()
+}
 
-private fun ensureDefaultPdfPromptUri(context: Context): Uri? = runCatching {
-    val promptFile = File(context.cacheDir, DEFAULT_PDF_PROMPT_FILENAME)
-    if (!promptFile.exists() || promptFile.length() == 0L) {
+private fun ensureDefaultPdfSetupUri(context: Context): Uri? = runCatching {
+    val setupFile = File(context.cacheDir, DEFAULT_PDF_SETUP_FILENAME)
+    if (!setupFile.exists() || setupFile.length() == 0L) {
         val document = PdfDocument()
         try {
             val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -166,25 +133,27 @@ private fun ensureDefaultPdfPromptUri(context: Context): Uri? = runCatching {
                 textSize = 14f
             }
             canvas.drawText("SF Editor — Default PDF Setup", 48f, 96f, titlePaint)
-            canvas.drawText("Choose 'SF Editor' and tap 'Always' in the Open with dialog.", 48f, 132f, bodyPaint)
+            canvas.drawText("Choose 'SF Editor' and tap 'Always' to open PDFs automatically.", 48f, 132f, bodyPaint)
             document.finishPage(page)
-            FileOutputStream(promptFile).use { out ->
+            FileOutputStream(setupFile).use { out ->
                 document.writeTo(out)
             }
         } finally {
             document.close()
         }
     }
-    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", promptFile)
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", setupFile)
 }.getOrNull()
 
 /**
- * Triggers Android's bare ACTION_VIEW PDF intent with FileProvider URI and
- * FLAG_GRANT_READ_URI_PERMISSION so Android pops up the native "Open with -> SF Editor -> Always"
- * dialog (never wrapped in Intent.createChooser).
+ * One-tap zero-clear flow:
+ * 1) Toggles PdfDefaultResetAlias on and back off so Android clears stale PDF default bindings.
+ * 2) Generates/reuses sf_default_setup.pdf in cacheDir and fires a bare ACTION_VIEW intent
+ *    (never wrapped in Intent.createChooser) so Android displays "Open with -> SF Editor -> Always".
  */
-private fun launchDirectPdfOpenWithPrompt(context: Context): Boolean {
-    val pdfUri = ensureDefaultPdfPromptUri(context) ?: return false
+private fun triggerOneTapDefaultPdfSetup(context: Context): Boolean {
+    invalidateCachedDefaultPdfBinding(context)
+    val pdfUri = ensureDefaultPdfSetupUri(context) ?: return false
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(pdfUri, "application/pdf")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -195,18 +164,6 @@ private fun launchDirectPdfOpenWithPrompt(context: Context): Boolean {
     }.getOrDefault(false)
 }
 
-private fun launchAppInfoSettings(context: Context, targetPackage: String): Boolean {
-    val appDetailsIntent = Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", targetPackage, null)
-    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return runCatching {
-        context.startActivity(appDetailsIntent)
-        true
-    }.getOrDefault(false)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DefaultPdfAppCard(
     modifier: Modifier = Modifier
@@ -215,13 +172,22 @@ fun DefaultPdfAppCard(
     val lifecycleOwner = LocalLifecycleOwner.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    var handlerInfo by remember { mutableStateOf(queryDefaultPdfHandler(context)) }
-    var showTroubleshootSheet by remember { mutableStateOf(false) }
+    var isDefault by remember { mutableStateOf(isSfEditorDefaultPdfApp(context)) }
+    var awaitingDefaultConfirmation by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                handlerInfo = queryDefaultPdfHandler(context)
+                val nowDefault = isSfEditorDefaultPdfApp(context)
+                if (awaitingDefaultConfirmation && nowDefault && !isDefault) {
+                    Toast.makeText(
+                        context.applicationContext,
+                        "SF Editor is now set as your Default PDF App!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                isDefault = nowDefault
+                awaitingDefaultConfirmation = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -234,341 +200,113 @@ fun DefaultPdfAppCard(
     val cardBorder = if (isDark) BrandDarkBorder else SoftLavenderCardBorder
     val subtitleColor = if (isDark) BrandDarkTextSecondary else SlateSubtitle
 
-    fun handleSetNowClick() {
-        val latest = queryDefaultPdfHandler(context)
-        handlerInfo = latest
-        when {
-            latest.isSfEditorDefault -> {
-                showTroubleshootSheet = true
-            }
-            !latest.otherDefaultPackage.isNullOrBlank() -> {
-                // Another app (e.g. Google Drive) is already locked as default — guide user to clear its defaults first
-                showTroubleshootSheet = true
-            }
-            else -> {
-                // No default app is set — launch bare ACTION_VIEW so Android shows "Open with -> SF Editor -> Always"
-                val launched = launchDirectPdfOpenWithPrompt(context)
-                if (!launched) {
-                    showTroubleshootSheet = true
-                }
-            }
+    fun onSetNowClick() {
+        val currentlyDefault = isSfEditorDefaultPdfApp(context)
+        isDefault = currentlyDefault
+        if (currentlyDefault) {
+            Toast.makeText(
+                context.applicationContext,
+                "SF Editor is already your Default PDF App!",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        awaitingDefaultConfirmation = true
+        val launched = triggerOneTapDefaultPdfSetup(context)
+        if (!launched) {
+            awaitingDefaultConfirmation = false
         }
     }
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("settings_default_pdf_card"),
+            .testTag("settings_default_pdf_card")
+            .clickable { onSetNowClick() },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
         border = BorderStroke(1.dp, cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { handleSetNowClick() }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(SecurityActionPurple),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PictureAsPdf,
-                        contentDescription = "Default PDF App",
-                        tint = PureWhite,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = "Set as Default PDF App",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = sfHeadingColor(),
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "Open PDFs from File Manager & WhatsApp",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.5.sp,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (handlerInfo.isSfEditorDefault) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isDark) BrandSuccessDark.copy(alpha = 0.2f) else EmeraldSoft,
-                        modifier = Modifier.testTag("settings_default_pdf_active_badge")
-                    ) {
-                        Text(
-                            text = "Active ✓",
-                            color = if (isDark) BrandSuccessDark else ActiveGreenText,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SecurityActionPurple,
-                        modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .testTag("settings_default_pdf_set_now_btn")
-                            .clickable { handleSetNowClick() }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Set Now",
-                                color = PureWhite,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!handlerInfo.isSfEditorDefault) {
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = cardBorder.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            handlerInfo = queryDefaultPdfHandler(context)
-                            showTroubleshootSheet = true
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("settings_default_pdf_troubleshoot_btn"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.HelpOutline,
-                        contentDescription = null,
-                        tint = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Having trouble? Clear existing default app",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-
-    if (showTroubleshootSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showTroubleshootSheet = false },
-            sheetState = sheetState,
-            containerColor = if (isDark) BrandDarkSurface else PureWhite,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            DefaultPdfTroubleshootSheetContent(
-                handlerInfo = handlerInfo,
-                isDark = isDark,
-                onOpenAppInfo = {
-                    val latest = queryDefaultPdfHandler(context)
-                    handlerInfo = latest
-                    val targetPkg = if (latest.isSfEditorDefault) {
-                        context.packageName
-                    } else {
-                        latest.otherDefaultPackage ?: context.packageName
-                    }
-                    showTroubleshootSheet = false
-                    launchAppInfoSettings(context, targetPkg)
-                },
-                onDismiss = { showTroubleshootSheet = false }
-            )
-        }
-    }
-}
-
-@Composable
-private fun DefaultPdfTroubleshootSheetContent(
-    handlerInfo: DefaultPdfHandlerInfo,
-    isDark: Boolean,
-    onOpenAppInfo: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val cardBg = if (isDark) BrandDarkSurfaceVariant else SoftLavenderCardBg
-    val cardBorder = if (isDark) BrandDarkBorder else SoftLavenderCardBorder
-    val subtitleColor = if (isDark) BrandDarkTextSecondary else SlateSubtitle
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(SecurityActionPurple),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.PictureAsPdf,
-                    contentDescription = null,
+                    contentDescription = "Default PDF App",
                     tint = PureWhite,
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
                 Text(
-                    text = if (handlerInfo.isSfEditorDefault) {
-                        "Default PDF App Active"
-                    } else {
-                        "Clear Existing Default App"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = sfHeadingColor()
+                    text = "Set as Default PDF App",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = sfHeadingColor(),
+                    maxLines = 1
                 )
                 Text(
-                    text = when {
-                        handlerInfo.isSfEditorDefault -> "SF Editor is set as your Default PDF App"
-                        !handlerInfo.otherDefaultAppName.isNullOrBlank() ->
-                            "Currently set to ${handlerInfo.otherDefaultAppName}"
-                        else -> "Clear your previous PDF viewer's default setting"
-                    },
+                    text = "Open PDFs from File Manager & WhatsApp",
                     style = MaterialTheme.typography.bodySmall,
-                    color = subtitleColor
+                    fontSize = 11.5.sp,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        }
 
-        if (handlerInfo.isSfEditorDefault) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isDark) BrandSuccessDark.copy(alpha = 0.14f) else EmeraldSoft,
-                border = BorderStroke(
-                    1.dp,
-                    if (isDark) BrandSuccessDark.copy(alpha = 0.35f) else ActiveGreenText.copy(alpha = 0.2f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            if (isDefault) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isDark) BrandSuccessDark.copy(alpha = 0.2f) else EmeraldSoft,
+                    modifier = Modifier.testTag("settings_default_pdf_active_badge")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = if (isDark) BrandSuccessDark else ActiveGreenText,
-                        modifier = Modifier.size(22.dp)
-                    )
                     Text(
-                        text = "Active ✓ — PDFs tapped in File Manager, Downloads, WhatsApp, Chrome, and Gmail open directly in SF Editor.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Active ✓",
                         color = if (isDark) BrandSuccessDark else ActiveGreenText,
-                        fontWeight = FontWeight.Medium
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
-            }
-
-            OutlinedButton(
-                onClick = onOpenAppInfo,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("default_pdf_sheet_open_app_info_btn"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Open App Info")
-            }
-        } else {
-            val conflictName = handlerInfo.otherDefaultAppName
-            val instructionText = if (!conflictName.isNullOrBlank()) {
-                "Currently set to $conflictName. Tap below -> Open by default -> Clear defaults, then return and tap Set Now."
             } else {
-                "Scroll to the bottom of App Info -> tap 'Open by default' -> tap 'Clear defaults', then come back and tap 'Set Now'."
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SecurityActionPurple,
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .testTag("settings_default_pdf_set_now_btn")
+                        .clickable { onSetNowClick() }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Set Now",
+                            color = PureWhite,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
-            val buttonLabel = if (!conflictName.isNullOrBlank()) {
-                "Open $conflictName App Info"
-            } else {
-                "Open App Info"
-            }
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = instructionText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isDark) MaterialTheme.colorScheme.onSurface else sfHeadingColor(),
-                    lineHeight = 21.sp,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
-
-            Button(
-                onClick = onOpenAppInfo,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("default_pdf_sheet_open_app_info_btn"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SecurityActionPurple,
-                    contentColor = PureWhite
-                )
-            ) {
-                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(buttonLabel, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        TextButton(
-            onClick = onDismiss,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("default_pdf_sheet_close_btn")
-        ) {
-            Text(if (handlerInfo.isSfEditorDefault) "Done" else "Close")
         }
     }
 }
