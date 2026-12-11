@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
@@ -257,11 +258,16 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingPdfIntent(intent: Intent?, container: SfEditorContainer) {
         val uri = extractIncomingPdfUri(intent) ?: return
-        // Ignore our internal default-PDF chooser probe file so tapping "SF Editor -> Always"
-        // stays cleanly on Settings (refreshing to Active ✓) without cluttering Recent Documents.
+        // When our Settings default-PDF prompt returns to SF Editor, show confirmation and
+        // stay cleanly on Settings (refreshing to Active ✓) without cluttering Recent Documents.
         if (uri.authority == "${packageName}.fileprovider" &&
-            uri.lastPathSegment == com.example.settings.DEFAULT_PDF_PROBE_FILENAME
+            uri.lastPathSegment == com.example.settings.DEFAULT_PDF_PROMPT_FILENAME
         ) {
+            Toast.makeText(
+                applicationContext,
+                "SF Editor is now set as your Default PDF App!",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
         lifecycleScope.launch {
