@@ -258,16 +258,19 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingPdfIntent(intent: Intent?, container: SfEditorContainer) {
         val uri = extractIncomingPdfUri(intent) ?: return
-        // When our Settings default-PDF prompt returns to SF Editor, show confirmation and
-        // stay cleanly on Settings (refreshing to Active ✓) without cluttering Recent Documents.
+        // When our Settings default-PDF prompt returns to SF Editor, verify via PackageManager
+        // before showing the success toast so tapping "Just once" never triggers a false success.
         if (uri.authority == "${packageName}.fileprovider" &&
             uri.lastPathSegment == com.example.settings.DEFAULT_PDF_PROMPT_FILENAME
         ) {
-            Toast.makeText(
-                applicationContext,
-                "SF Editor is now set as your Default PDF App!",
-                Toast.LENGTH_LONG
-            ).show()
+            val isNowDefault = com.example.settings.queryDefaultPdfHandler(applicationContext).isSfEditorDefault
+            if (isNowDefault) {
+                Toast.makeText(
+                    applicationContext,
+                    "SF Editor is now set as your Default PDF App!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             return
         }
         lifecycleScope.launch {

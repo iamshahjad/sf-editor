@@ -90,17 +90,11 @@ data class DefaultPdfHandlerInfo(
 
 fun queryDefaultPdfHandler(context: Context): DefaultPdfHandlerInfo {
     val pm = context.packageManager
-    val promptUri = Uri.parse("content://${context.packageName}.fileprovider/sf_cache/$DEFAULT_PDF_PROMPT_FILENAME")
-    val primaryIntent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(promptUri, "application/pdf")
-    }
-    val fallbackIntent = Intent(Intent.ACTION_VIEW).apply {
-        type = "application/pdf"
+    val checkIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(Uri.parse("content://sf_check/doc.pdf"), "application/pdf")
     }
 
-    val resolved = resolveDefaultPdfActivity(pm, primaryIntent)
-        ?: resolveDefaultPdfActivity(pm, fallbackIntent)
-
+    val resolved = resolveDefaultPdfActivity(pm, checkIntent)
     val pkg = resolved?.activityInfo?.packageName
     if (pkg.isNullOrBlank()) {
         return DefaultPdfHandlerInfo(isSfEditorDefault = false)
@@ -185,9 +179,9 @@ private fun ensureDefaultPdfPromptUri(context: Context): Uri? = runCatching {
 }.getOrNull()
 
 /**
- * Immediately triggers Android's bare ACTION_VIEW PDF intent with FileProvider URI and
+ * Triggers Android's bare ACTION_VIEW PDF intent with FileProvider URI and
  * FLAG_GRANT_READ_URI_PERMISSION so Android pops up the native "Open with -> SF Editor -> Always"
- * sheet directly over SF Editor (never wrapped in Intent.createChooser).
+ * dialog (never wrapped in Intent.createChooser).
  */
 private fun launchDirectPdfOpenWithPrompt(context: Context): Boolean {
     val pdfUri = ensureDefaultPdfPromptUri(context) ?: return false
@@ -223,21 +217,11 @@ fun DefaultPdfAppCard(
 
     var handlerInfo by remember { mutableStateOf(queryDefaultPdfHandler(context)) }
     var showTroubleshootSheet by remember { mutableStateOf(false) }
-    var awaitingChooserResult by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val updated = queryDefaultPdfHandler(context)
-                handlerInfo = updated
-                if (awaitingChooserResult) {
-                    awaitingChooserResult = false
-                    // If another app hijacked the PDF automatically without letting the user choose SF Editor,
-                    // surface the optional troubleshooting sheet so they can clear defaults in one tap.
-                    if (!updated.isSfEditorDefault && !updated.otherDefaultPackage.isNullOrBlank()) {
-                        showTroubleshootSheet = true
-                    }
-                }
+                handlerInfo = queryDefaultPdfHandler(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -250,12 +234,24 @@ fun DefaultPdfAppCard(
     val cardBorder = if (isDark) BrandDarkBorder else SoftLavenderCardBorder
     val subtitleColor = if (isDark) BrandDarkTextSecondary else SlateSubtitle
 
-    fun triggerDirectOpenWithNow() {
-        awaitingChooserResult = true
-        val launched = launchDirectPdfOpenWithPrompt(context)
-        if (!launched) {
-            awaitingChooserResult = false
-            showTroubleshootSheet = true
+    fun handleSetNowClick() {
+        val latest = queryDefaultPdfHandler(context)
+        handlerInfo = latest
+        when {
+            latest.isSfEditorDefault -> {
+                showTroubleshootSheet = true
+            }
+            !latest.otherDefaultPackage.isNullOrBlank() -> {
+                // Another app (e.g. Google Drive) is already locked as default — guide user to clear its defaults first
+                showTroubleshootSheet = true
+            }
+            else -> {
+                // No default app is set — launch bare ACTION_VIEW so Android shows "Open with -> SF Editor -> Always"
+                val launched = launchDirectPdfOpenWithPrompt(context)
+                if (!launched) {
+                    showTroubleshootSheet = true
+                }
+            }
         }
     }
 
@@ -272,13 +268,7 @@ fun DefaultPdfAppCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        if (handlerInfo.isSfEditorDefault) {
-                            showTroubleshootSheet = true
-                        } else {
-                            triggerDirectOpenWithNow()
-                        }
-                    }
+                    .clickable { handleSetNowClick() }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -340,7 +330,7 @@ fun DefaultPdfAppCard(
                         modifier = Modifier
                             .heightIn(min = 34.dp)
                             .testTag("settings_default_pdf_set_now_btn")
-                            .clickable { triggerDirectOpenWithNow() }
+                            .clickable { handleSetNowClick() }
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -474,7 +464,7 @@ private fun DefaultPdfTroubleshootSheetContent(
                     text = when {
                         handlerInfo.isSfEditorDefault -> "SF Editor is set as your Default PDF App"
                         !handlerInfo.otherDefaultAppName.isNullOrBlank() ->
-                            "Currently opening with ${handlerInfo.otherDefaultAppName}"
+                            "Currently set to ${handlerInfo.otherDefaultAppName}"
                         else -> "Clear your previous PDF viewer's default setting"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -526,6 +516,18 @@ private fun DefaultPdfTroubleshootSheetContent(
                 Text("Open App Info")
             }
         } else {
+            val conflictName = handlerInfo.otherDefaultAppName
+            val instructionText = if (!conflictName.isNullOrBlank()) {
+                "Currently set to $conflictName. Tap below -> Open by default -> Clear defaults, then return and tap Set Now."
+            } else {
+                "Scroll to the bottom of App Info -> tap 'Open by default' -> tap 'Clear defaults', then come back and tap 'Set Now'."
+            }
+            val buttonLabel = if (!conflictName.isNullOrBlank()) {
+                "Open $conflictName App Info"
+            } else {
+                "Open App Info"
+            }
+
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = cardBg,
@@ -533,7 +535,7 @@ private fun DefaultPdfTroubleshootSheetContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Scroll to the bottom of App Info -> tap 'Open by default' -> tap 'Clear defaults', then come back and tap 'Set Now'.",
+                    text = instructionText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isDark) MaterialTheme.colorScheme.onSurface else sfHeadingColor(),
                     lineHeight = 21.sp,
@@ -555,7 +557,7 @@ private fun DefaultPdfTroubleshootSheetContent(
             ) {
                 Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Open App Info", fontWeight = FontWeight.SemiBold)
+                Text(buttonLabel, fontWeight = FontWeight.SemiBold)
             }
         }
 
