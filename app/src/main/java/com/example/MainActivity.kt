@@ -76,8 +76,11 @@ import com.example.ocr.OcrScreen
 import com.example.pdfeditor.EditorTool
 import com.example.pdfeditor.PdfEditorScreen
 import com.example.pdfreader.PdfReaderScreen
+import com.example.pdftools.PdfSecurityMetadataScreen
 import com.example.pdftools.PdfToolId
 import com.example.pdftools.PdfToolsScreen
+import com.example.pdftools.SecurityMetadataTool
+import com.example.pdftools.WatermarkStudioScreen
 import com.example.scanner.ScannerScreen
 import com.example.security.FullScreenAppLockOverlay
 import com.example.settings.SettingsScreen
@@ -99,6 +102,8 @@ object SfRoutes {
     const val AI = "ai?docId={docId}"
     const val EXAM_ANALYZER = "exam_analyzer"
     const val EXAM_IMAGE_TOOL = "exam_image_tool/{tool}"
+    const val WATERMARK_STUDIO = "watermark_studio/{docId}"
+    const val SECURITY_WORKSPACE = "security_workspace/{tool}/{docId}"
 
     fun reader(docId: Long) = "reader/$docId"
     fun editor(docId: Long, openSign: Boolean = false) = "editor/$docId?sign=$openSign"
@@ -106,6 +111,8 @@ object SfRoutes {
     fun documents(focusSearch: Boolean = false) = "documents?search=$focusSearch"
     fun ai(docId: Long = -1L) = "ai?docId=$docId"
     fun examImageTool(tool: ExamImageToolType) = "exam_image_tool/${tool.name}"
+    fun watermarkStudio(docId: Long) = "watermark_studio/$docId"
+    fun securityWorkspace(tool: SecurityMetadataTool, docId: Long) = "security_workspace/${tool.name}/$docId"
 }
 
 private data class TopLevelTab(
@@ -356,7 +363,11 @@ private fun SfEditorRootShell(container: SfEditorContainer) {
                                 onOpenOcr = { navController.navigate(SfRoutes.OCR) },
                                 onOpenAi = { navController.navigate(SfRoutes.ai()) },
                                 onOpenScanner = { navController.navigate(SfRoutes.SCANNER) },
-                                onOpenEditorForDoc = { id, sign -> navController.navigate(SfRoutes.editor(id, sign)) }
+                                onOpenEditorForDoc = { id, sign -> navController.navigate(SfRoutes.editor(id, sign)) },
+                                onOpenWatermarkStudio = { id -> navController.navigate(SfRoutes.watermarkStudio(id)) },
+                                onOpenSecurityWorkspace = { secTool, id ->
+                                    navController.navigate(SfRoutes.securityWorkspace(secTool, id))
+                                }
                             )
                         }
 
@@ -470,6 +481,45 @@ private fun SfEditorRootShell(container: SfEditorContainer) {
                                 container = container,
                                 onBack = { navController.popBackStack() },
                                 onOpenPdfReader = { docId -> navController.navigate(SfRoutes.reader(docId)) }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.WATERMARK_STUDIO,
+                            arguments = listOf(navArgument("docId") { type = NavType.LongType })
+                        ) { entry ->
+                            val docId = entry.arguments?.getLong("docId") ?: -1L
+                            WatermarkStudioScreen(
+                                documentId = docId,
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onSavedOpenReader = { savedId ->
+                                    navController.navigate(SfRoutes.reader(savedId)) {
+                                        popUpTo(SfRoutes.WATERMARK_STUDIO) { inclusive = true }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = SfRoutes.SECURITY_WORKSPACE,
+                            arguments = listOf(
+                                navArgument("tool") { type = NavType.StringType },
+                                navArgument("docId") { type = NavType.LongType }
+                            )
+                        ) { entry ->
+                            val rawTool = entry.arguments?.getString("tool").orEmpty()
+                            val docId = entry.arguments?.getLong("docId") ?: -1L
+                            PdfSecurityMetadataScreen(
+                                tool = SecurityMetadataTool.fromRouteName(rawTool),
+                                initialDocumentId = docId,
+                                container = container,
+                                onBack = { navController.popBackStack() },
+                                onOpenReader = { savedId ->
+                                    navController.navigate(SfRoutes.reader(savedId)) {
+                                        popUpTo(SfRoutes.SECURITY_WORKSPACE) { inclusive = true }
+                                    }
+                                }
                             )
                         }
                     }

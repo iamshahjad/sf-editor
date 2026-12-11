@@ -20,14 +20,15 @@ import java.io.File
 
 enum class QuestionFilter(val label: String) {
     ALL("All"),
-    CORRECT("Correct"),
     WRONG("Wrong"),
-    UNATTEMPTED("Skipped"),
-    KEY_MISSING("Missing Key")
+    CORRECT("Correct"),
+    UNATTEMPTED("Unattempted"),
+    BONUS("Bonus")
 }
 
 data class ExamAnalyzerUiState(
     val examTitle: String = "",
+    val candidateDetails: CandidateExamDetails = CandidateExamDetails(),
     val sourceFileName: String? = null,
     val answerKeySourceName: String? = null,
     val questions: List<ExamQuestionItem> = emptyList(),
@@ -55,8 +56,21 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
 
     fun updateExamTitle(title: String) {
         _uiState.update { state ->
-            val updated = state.copy(examTitle = title)
-            recalculate(updated)
+            val updatedDetails = state.candidateDetails.copy(examName = title)
+            recalculate(state.copy(examTitle = title, candidateDetails = updatedDetails))
+        }
+    }
+
+    fun updateCandidateDetails(details: CandidateExamDetails) {
+        _uiState.update { state ->
+            val resolvedTitle = details.examName.ifBlank { state.examTitle }
+            recalculate(
+                state.copy(
+                    candidateDetails = details,
+                    examTitle = resolvedTitle,
+                    statusMessage = "Updated candidate & exam details"
+                )
+            )
         }
     }
 
@@ -99,7 +113,6 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
                         }
                     }
                     else -> {
-                        // HTML / TXT / CSV response sheet read directly offline
                         withContext(Dispatchers.IO) {
                             container.appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                                 ?: throw IllegalStateException("Could not read selected file.")
@@ -112,27 +125,6 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
                     it.copy(
                         isProcessing = false,
                         errorMessage = e.localizedMessage ?: "Failed to read response sheet."
-                    )
-                }
-            }
-        }
-    }
-
-    fun importResponseSheetFromLocalFile(file: File, displayName: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
-            try {
-                val rawText = if (file.extension.equals("pdf", ignoreCase = true)) {
-                    extractTextFromPdfWithOcrFallback(file)
-                } else {
-                    withContext(Dispatchers.IO) { file.readText() }
-                }
-                applyParsedResponseText(rawText, displayName)
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isProcessing = false,
-                        errorMessage = e.localizedMessage ?: "Failed to analyze local file."
                     )
                 }
             }
@@ -201,24 +193,33 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
     }
 
     private suspend fun applyAnswerKeyTextInternal(rawKeyText: String, sourceLabel: String) {
-        val keyMap = withContext(Dispatchers.Default) {
-            ExamResponseParser.parseAnswerKeyText(rawKeyText)
+        val (keyMap, keyMeta, keyPreset) = withContext(Dispatchers.Default) {
+            val map = ExamResponseParser.parseAnswerKeyText(rawKeyText)
+            val meta = ExamResponseParser.extractMetadata(rawKeyText)
+            val preset = ExamResponseParser.detectRecommendedPreset(rawKeyText, meta)
+            Triple(map, meta, preset)
         }
         if (keyMap.isEmpty()) {
             _uiState.update {
                 it.copy(
                     isProcessing = false,
-                    errorMessage = "No answer key pairs recognized. Use formats like \"1: A\", \"Q2 - B\", or \"3, C\"."
+                    errorMessage = "No answer key pairs recognized. Use formats like \"1: Option 2\", \"Q2 - B\", or \"3: Option 1, Option 2\"."
                 )
             }
             return
         }
         _uiState.update { state ->
+            val mergedDetails = state.candidateDetails.mergeMissingFrom(keyMeta)
+            val updatedScheme = if (state.questions.isEmpty() && keyPreset != null) {
+                MarkingScheme(keyPreset, keyPreset.positiveMarks, keyPreset.negativeMarks)
+            } else {
+                state.markingScheme
+            }
             val baseQuestions = if (state.questions.isEmpty()) {
-                keyMap.entries.mapIndexedNotNull { idx, (k, v) ->
+                keyMap.entries.mapIndexed { idx, (k, v) ->
                     ExamQuestionItem(
                         number = k.toIntOrNull() ?: (idx + 1),
-                        questionId = if (k.length > 4) k else "",
+                        questionId = if (k.any(Char::isLetter) || k.length > 4) k else "",
                         correctOption = v
                     )
                 }.sortedBy { it.number }
@@ -228,6 +229,9 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
             recalculate(
                 state.copy(
                     isProcessing = false,
+                    candidateDetails = mergedDetails,
+                    examTitle = mergedDetails.examName.ifBlank { state.examTitle },
+                    markingScheme = updatedScheme,
                     answerKeySourceName = sourceLabel,
                     questions = baseQuestions,
                     statusMessage = "Applied ${keyMap.size} official answer key entries offline"
@@ -237,32 +241,45 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
     }
 
     private suspend fun applyParsedResponseText(rawText: String, sourceLabel: String) {
-        val parsed = withContext(Dispatchers.Default) {
-            ExamResponseParser.parseResponseSheetText(rawText)
+        val result = withContext(Dispatchers.Default) {
+            ExamResponseParser.parseResponseSheetFull(rawText)
         }
+        val parsed = result.questions
         if (parsed.isEmpty()) {
             _uiState.update {
                 it.copy(
                     isProcessing = false,
                     sourceFileName = sourceLabel,
-                    errorMessage = "Could not automatically detect question/option pairs in \"$sourceLabel\". You can paste formatted entries (e.g. \"Q1: B / A\" or \"Q.1 Chosen Option: 2 Correct Option: 2\") or add questions manually below."
+                    candidateDetails = result.candidateDetails.mergeMissingFrom(it.candidateDetails),
+                    errorMessage = "Could not automatically detect question/option pairs in \"$sourceLabel\". You can paste formatted entries (e.g. \"Question No. 1 Selected Answer: Option 2 Correct Answer: Option 2\") or add questions manually."
                 )
             }
             return
         }
 
         val missingKeyCount = parsed.count { it.outcome == QuestionOutcome.KEY_MISSING }
+        val presetNote = result.recommendedPreset?.let { " • Auto-selected ${it.label}" }.orEmpty()
         val statusMsg = if (missingKeyCount > 0) {
-            "Parsed ${parsed.size} questions offline ($missingKeyCount need official answer key — upload or paste key below)."
+            "Parsed ${parsed.size} questions ($missingKeyCount need official key)$presetNote"
         } else {
-            "Analyzed ${parsed.size} questions completely offline from $sourceLabel."
+            "Analyzed ${parsed.size} questions offline from $sourceLabel$presetNote"
         }
 
         _uiState.update { state ->
+            val mergedDetails = result.candidateDetails.mergeMissingFrom(state.candidateDetails)
+            val resolvedTitle = mergedDetails.examName.ifBlank {
+                state.examTitle.ifBlank { sourceLabel.substringBeforeLast('.') }
+            }
+            val nextScheme = result.recommendedPreset?.let { preset ->
+                MarkingScheme(preset, preset.positiveMarks, preset.negativeMarks)
+            } ?: state.markingScheme
+
             recalculate(
                 state.copy(
                     isProcessing = false,
-                    examTitle = state.examTitle.ifBlank { sourceLabel.substringBeforeLast('.') },
+                    examTitle = resolvedTitle,
+                    candidateDetails = mergedDetails,
+                    markingScheme = nextScheme,
                     sourceFileName = sourceLabel,
                     questions = parsed,
                     statusMessage = statusMsg,
@@ -275,14 +292,19 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
     private suspend fun extractTextFromPdfWithOcrFallback(pdfFile: File): String {
         val directText = withContext(Dispatchers.IO) {
             runCatching {
-                PDDocument.load(pdfFile).use { doc -> PDFTextStripper().getText(doc).trim() }
+                PDDocument.load(pdfFile).use { doc ->
+                    // sortByPosition = true preserves tabular columns & reading order in BSEB STET / L&T EduTech / TCS iON PDFs
+                    val stripper = PDFTextStripper().apply {
+                        sortByPosition = true
+                    }
+                    stripper.getText(doc).trim()
+                }
             }.getOrDefault("")
         }
         return if (directText.length >= 25) {
             directText
         } else {
-            // Scanned PDF fallback -> 100% offline ML Kit OCR
-            val (ocrText, pages) = OcrEngine.recognizePdfPages(pdfFile, OcrLanguage.ENGLISH_LATIN, maxPages = 12)
+            val (ocrText, pages) = OcrEngine.recognizePdfPages(pdfFile, OcrLanguage.ENGLISH_LATIN, maxPages = 16)
             pages.forEach { (bmp, _) -> if (!bmp.isRecycled) bmp.recycle() }
             ocrText
         }
@@ -315,7 +337,7 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
             try {
-                val baseName = (state.examTitle.ifBlank { "Exam_Scorecard" }) + "_Scorecard"
+                val baseName = buildExportBaseName(state)
                 val dest = container.fileManager.createUniqueFile(container.fileManager.documentsDir, baseName, "pdf")
                 val pages = ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, dest)
                 val savedDoc = container.repository.registerLocalFile(
@@ -327,7 +349,7 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        statusMessage = "Saved offline scorecard PDF: ${savedDoc.name}",
+                        statusMessage = "Saved scorecard PDF: ${savedDoc.name}",
                         lastExportedPdfDocId = savedDoc.id
                     )
                 }
@@ -339,12 +361,82 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
         }
     }
 
+    fun exportScorecardToPng() {
+        val state = _uiState.value
+        val scorecard = state.scorecard ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
+            try {
+                val baseName = buildExportBaseName(state)
+                val dest = container.fileManager.createUniqueFile(container.fileManager.documentsDir, baseName, "png")
+                ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, dest)
+                val savedDoc = container.repository.registerLocalFile(
+                    file = dest,
+                    displayName = dest.name,
+                    mimeType = "image/png",
+                    pageCount = 1
+                )
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        statusMessage = "Saved scorecard PNG: ${savedDoc.name}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Failed to export scorecard PNG.")
+                }
+            }
+        }
+    }
+
+    fun exportScorecardForShare(asPng: Boolean, onReady: (File, String) -> Unit) {
+        val state = _uiState.value
+        val scorecard = state.scorecard ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
+            try {
+                val shareDir = File(container.fileManager.tempDir, "scorecard_share").apply { mkdirs() }
+                val baseName = buildExportBaseName(state)
+                val file: File
+                val mime: String
+                if (asPng) {
+                    file = container.fileManager.createUniqueFile(shareDir, baseName, "png")
+                    ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, file)
+                    mime = "image/png"
+                } else {
+                    file = container.fileManager.createUniqueFile(shareDir, baseName, "pdf")
+                    ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, file)
+                    mime = "application/pdf"
+                }
+                _uiState.update { it.copy(isProcessing = false) }
+                onReady(file, mime)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Failed to prepare scorecard for sharing.")
+                }
+            }
+        }
+    }
+
+    private fun buildExportBaseName(state: ExamAnalyzerUiState): String {
+        val cand = state.candidateDetails.candidateName.trim().take(24)
+        val exam = (state.candidateDetails.examName.ifBlank { state.examTitle }).trim().take(28)
+        return listOf(cand, exam, "Scorecard")
+            .filter { it.isNotBlank() }
+            .joinToString("_")
+            .ifBlank { "Exam_Scorecard" }
+    }
+
     private fun recalculate(state: ExamAnalyzerUiState): ExamAnalyzerUiState {
         val card = if (state.questions.isEmpty()) null else {
             ExamResponseParser.calculateScorecard(
-                examTitle = state.examTitle.ifBlank { state.sourceFileName ?: "Estimated Exam Scorecard" },
+                examTitle = state.candidateDetails.examName.ifBlank {
+                    state.examTitle.ifBlank { state.sourceFileName ?: "Estimated Exam Scorecard" }
+                },
                 items = state.questions,
-                scheme = state.markingScheme
+                scheme = state.markingScheme,
+                candidateDetails = state.candidateDetails
             )
         }
         return state.copy(scorecard = card)

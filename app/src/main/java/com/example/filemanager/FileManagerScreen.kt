@@ -1,10 +1,15 @@
 package com.example.filemanager
 
+import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,11 +22,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -36,6 +45,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
@@ -57,14 +67,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,8 +100,11 @@ import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.security.PinUnlockDialog
 import com.example.ui.theme.SfScreenHeadingTextStyle
 import com.example.ui.theme.sfHeadingColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
 
 enum class DocFilterTab(val label: String) {
     ALL("All"),
@@ -199,6 +222,142 @@ fun FileManagerScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    var isDragSelecting by remember { mutableStateOf(false) }
+    var dragStartIndex by remember { mutableStateOf<Int?>(null) }
+    var dragBaseSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var activeDragPosition by remember { mutableStateOf(Offset.Zero) }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    var lastLongPressEndedAtMs by remember { mutableLongStateOf(0L) }
+
+    val latestFilteredDocs by rememberUpdatedState(filteredDocs)
+    val latestSelectedIds by rememberUpdatedState(selectedIds)
+    val latestIsGridView by rememberUpdatedState(settings.isGridView)
+
+    fun applyContiguousRangeSelection(startIdx: Int, currentIdx: Int, baseIds: Set<Long>) {
+        val docs = latestFilteredDocs
+        if (docs.isEmpty()) return
+        val from = minOf(startIdx, currentIdx).coerceIn(0, docs.lastIndex)
+        val to = maxOf(startIdx, currentIdx).coerceIn(0, docs.lastIndex)
+        val rangeIds = buildSet(to - from + 1) {
+            for (i in from..to) add(docs[i].id)
+        }
+        selectedIds = baseIds + rangeIds
+    }
+
+    // Smooth edge auto-scroll while user holds & drags near top or bottom 60dp edge
+    LaunchedEffect(isDragSelecting, settings.isGridView) {
+        if (!isDragSelecting) return@LaunchedEffect
+        val edgeZonePx = with(density) { 60.dp.toPx() }
+        val maxScrollPerFramePx = with(density) { 18.dp.toPx() }
+        while (isDragSelecting) {
+            val h = containerHeightPx
+            val y = activeDragPosition.y
+            val delta = when {
+                h <= 0f -> 0f
+                y < edgeZonePx -> -maxScrollPerFramePx * ((edgeZonePx - y) / edgeZonePx).coerceIn(0.15f, 1f)
+                y > h - edgeZonePx -> maxScrollPerFramePx * ((y - (h - edgeZonePx)) / edgeZonePx).coerceIn(0.15f, 1f)
+                else -> 0f
+            }
+            if (delta != 0f) {
+                val scrolled = if (latestIsGridView) {
+                    gridState.scrollBy(delta)
+                } else {
+                    listState.scrollBy(delta)
+                }
+                if (scrolled != 0f) {
+                    val startIdx = dragStartIndex
+                    if (startIdx != null) {
+                        val hitIdx = if (latestIsGridView) {
+                            hitTestGridItemIndex(gridState, activeDragPosition)
+                        } else {
+                            hitTestListItemIndex(listState, activeDragPosition)
+                        }
+                        if (hitIdx != null) {
+                            applyContiguousRangeSelection(startIdx, hitIdx, dragBaseSelectedIds)
+                        }
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    fun shareSelectedDocuments(targets: List<DocumentEntity>) {
+        if (targets.isEmpty()) return
+        scope.launch {
+            try {
+                val resolved = mutableListOf<Pair<DocumentEntity, Uri>>()
+                for (doc in targets) {
+                    val file = if (doc.isEncryptedVault) {
+                        container.repository.decryptVaultDocumentToTemp(doc)
+                    } else {
+                        File(doc.filePath)
+                    }
+                    if (file.exists()) {
+                        resolved.add(doc to container.fileManager.getFileProviderUri(file))
+                    }
+                }
+                if (resolved.isEmpty()) {
+                    errorBanner = "Selected file(s) could not be found on device."
+                    return@launch
+                }
+
+                val shareIntent = if (resolved.size == 1) {
+                    val (doc, uri) = resolved.first()
+                    val mime = doc.mimeType.ifBlank {
+                        if (doc.name.endsWith(".pdf", ignoreCase = true)) "application/pdf" else "*/*"
+                    }
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, doc.name)
+                        clipData = ClipData.newRawUri(doc.name, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    val uris = ArrayList<Uri>(resolved.map { it.second })
+                    val allPdf = resolved.all { (doc, _) ->
+                        doc.mimeType.contains("pdf", ignoreCase = true) ||
+                            doc.name.endsWith(".pdf", ignoreCase = true)
+                    }
+                    val clip = ClipData.newRawUri(resolved.first().first.name, uris.first()).apply {
+                        for (i in 1 until uris.size) {
+                            addItem(ClipData.Item(uris[i]))
+                        }
+                    }
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = if (allPdf) "application/pdf" else "*/*"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        putExtra(Intent.EXTRA_SUBJECT, "${uris.size} documents from SF Editor")
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                val chooserTitle = if (resolved.size == 1) {
+                    "Share ${resolved.first().first.name}"
+                } else {
+                    "Share ${resolved.size} Documents"
+                }
+                val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                errorBanner = e.localizedMessage ?: "Failed to share selected documents."
+            }
+        }
+    }
+
+    BackHandler(enabled = multiSelectMode) {
+        multiSelectMode = false
+        selectedIds = emptySet()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -211,13 +370,48 @@ fun FileManagerScreen(
                 },
                 actions = {
                     if (multiSelectMode) {
-                        IconButton(onClick = {
-                            val targets = filteredDocs.filter { it.id in selectedIds }
-                            if (targets.isNotEmpty()) deleteConfirmDocs = targets
-                        }) {
+                        val allVisibleSelected = filteredDocs.isNotEmpty() &&
+                            filteredDocs.all { it.id in selectedIds }
+                        IconButton(
+                            onClick = {
+                                selectedIds = if (allVisibleSelected) {
+                                    emptySet()
+                                } else {
+                                    filteredDocs.map { it.id }.toSet()
+                                }
+                            },
+                            enabled = filteredDocs.isNotEmpty(),
+                            modifier = Modifier.testTag("fm_select_all_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SelectAll,
+                                contentDescription = if (allVisibleSelected) "Deselect all" else "Select all"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val targets = filteredDocs.filter { it.id in selectedIds }
+                                shareSelectedDocuments(targets)
+                            },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("fm_share_selected_btn")
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share selected")
+                        }
+                        IconButton(
+                            onClick = {
+                                val targets = filteredDocs.filter { it.id in selectedIds }
+                                if (targets.isNotEmpty()) deleteConfirmDocs = targets
+                            },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("fm_delete_selected_btn")
+                        ) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete selected")
                         }
-                        IconButton(onClick = { multiSelectMode = false; selectedIds = emptySet() }) {
+                        IconButton(
+                            onClick = { multiSelectMode = false; selectedIds = emptySet() },
+                            modifier = Modifier.testTag("fm_close_multiselect_btn")
+                        ) {
                             Icon(Icons.Filled.Close, contentDescription = "Exit multi-select")
                         }
                     } else {
@@ -366,11 +560,50 @@ fun FileManagerScreen(
                 )
             } else if (settings.isGridView) {
                 LazyVerticalGrid(
+                    state = gridState,
+                    userScrollEnabled = !isDragSelecting,
                     columns = GridCells.Adaptive(minSize = 156.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 84.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { containerHeightPx = it.height.toFloat() }
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    val startIdx = hitTestGridItemIndex(gridState, offset) ?: return@detectDragGesturesAfterLongPress
+                                    if (startIdx !in latestFilteredDocs.indices) return@detectDragGesturesAfterLongPress
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val baseIds = latestSelectedIds
+                                    dragBaseSelectedIds = baseIds
+                                    dragStartIndex = startIdx
+                                    activeDragPosition = offset
+                                    multiSelectMode = true
+                                    isDragSelecting = true
+                                    applyContiguousRangeSelection(startIdx, startIdx, baseIds)
+                                },
+                                onDrag = { change, _ ->
+                                    val startIdx = dragStartIndex ?: return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    activeDragPosition = change.position
+                                    val currentIdx = hitTestGridItemIndex(gridState, change.position)
+                                    if (currentIdx != null) {
+                                        applyContiguousRangeSelection(startIdx, currentIdx, dragBaseSelectedIds)
+                                    }
+                                },
+                                onDragEnd = {
+                                    isDragSelecting = false
+                                    dragStartIndex = null
+                                    lastLongPressEndedAtMs = System.currentTimeMillis()
+                                },
+                                onDragCancel = {
+                                    isDragSelecting = false
+                                    dragStartIndex = null
+                                    lastLongPressEndedAtMs = System.currentTimeMillis()
+                                }
+                            )
+                        }
                 ) {
                     items(filteredDocs, key = { it.id }) { doc ->
                         val isSelected = doc.id in selectedIds
@@ -380,10 +613,17 @@ fun FileManagerScreen(
                                 if (isSelected) 2.dp else 1.dp,
                                 if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                             ),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    if (System.currentTimeMillis() - lastLongPressEndedAtMs < 250L) return@clickable
                                     if (multiSelectMode) {
                                         selectedIds = if (isSelected) selectedIds - doc.id else selectedIds + doc.id
                                     } else {
@@ -424,9 +664,48 @@ fun FileManagerScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
+                    userScrollEnabled = !isDragSelecting,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 84.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { containerHeightPx = it.height.toFloat() }
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    val startIdx = hitTestListItemIndex(listState, offset) ?: return@detectDragGesturesAfterLongPress
+                                    if (startIdx !in latestFilteredDocs.indices) return@detectDragGesturesAfterLongPress
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val baseIds = latestSelectedIds
+                                    dragBaseSelectedIds = baseIds
+                                    dragStartIndex = startIdx
+                                    activeDragPosition = offset
+                                    multiSelectMode = true
+                                    isDragSelecting = true
+                                    applyContiguousRangeSelection(startIdx, startIdx, baseIds)
+                                },
+                                onDrag = { change, _ ->
+                                    val startIdx = dragStartIndex ?: return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    activeDragPosition = change.position
+                                    val currentIdx = hitTestListItemIndex(listState, change.position)
+                                    if (currentIdx != null) {
+                                        applyContiguousRangeSelection(startIdx, currentIdx, dragBaseSelectedIds)
+                                    }
+                                },
+                                onDragEnd = {
+                                    isDragSelecting = false
+                                    dragStartIndex = null
+                                    lastLongPressEndedAtMs = System.currentTimeMillis()
+                                },
+                                onDragCancel = {
+                                    isDragSelecting = false
+                                    dragStartIndex = null
+                                    lastLongPressEndedAtMs = System.currentTimeMillis()
+                                }
+                            )
+                        }
                 ) {
                     items(filteredDocs, key = { it.id }) { doc ->
                         val isSelected = doc.id in selectedIds
@@ -434,6 +713,7 @@ fun FileManagerScreen(
                             doc = doc,
                             selected = isSelected,
                             onOpen = {
+                                if (System.currentTimeMillis() - lastLongPressEndedAtMs < 250L) return@SfDocumentRowCard
                                 if (multiSelectMode) {
                                     selectedIds = if (isSelected) selectedIds - doc.id else selectedIds + doc.id
                                 } else {
@@ -660,6 +940,54 @@ private fun openDocHandler(
     } else {
         onFallbackOptions()
     }
+}
+
+private fun hitTestListItemIndex(
+    listState: LazyListState,
+    pointerOffset: Offset
+): Int? {
+    val visible = listState.layoutInfo.visibleItemsInfo
+    if (visible.isEmpty()) return null
+    val padTop = listState.layoutInfo.beforeContentPadding
+    val y = pointerOffset.y
+    val direct = visible.firstOrNull { item ->
+        val top = (item.offset + padTop).toFloat()
+        val bottom = top + item.size.toFloat()
+        y in top..bottom
+    }
+    if (direct != null) return direct.index
+
+    // Smoothly bridge spacing gaps or edge overscroll to the closest visible row
+    return visible.minByOrNull { item ->
+        val center = (item.offset + padTop) + item.size / 2f
+        abs(y - center)
+    }?.index
+}
+
+private fun hitTestGridItemIndex(
+    gridState: LazyGridState,
+    pointerOffset: Offset
+): Int? {
+    val visible = gridState.layoutInfo.visibleItemsInfo
+    if (visible.isEmpty()) return null
+    val padTop = gridState.layoutInfo.beforeContentPadding
+    val x = pointerOffset.x
+    val y = pointerOffset.y
+    val direct = visible.firstOrNull { item ->
+        val left = item.offset.x.toFloat()
+        val top = (item.offset.y + padTop).toFloat()
+        val right = left + item.size.width.toFloat()
+        val bottom = top + item.size.height.toFloat()
+        x in left..right && y in top..bottom
+    }
+    if (direct != null) return direct.index
+
+    // Smoothly bridge grid spacing gaps or edge overscroll to the closest visible card
+    return visible.minByOrNull { item ->
+        val cx = item.offset.x + item.size.width / 2f
+        val cy = (item.offset.y + padTop) + item.size.height / 2f
+        hypot((x - cx).toDouble(), (y - cy).toDouble())
+    }?.index
 }
 
 @Composable

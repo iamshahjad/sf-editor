@@ -10,10 +10,12 @@ import com.example.pdfeditor.PdfEditorEngine
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDDocumentInformation
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
@@ -41,6 +43,21 @@ enum class PageNumberPosition(val label: String) {
     BOTTOM_RIGHT("Bottom Right"),
     TOP_RIGHT("Top Right")
 }
+
+data class PdfMetadataSnapshot(
+    val title: String = "",
+    val author: String = "",
+    val subject: String = "",
+    val keywords: String = "",
+    val creator: String = ""
+)
+
+data class PdfSecurityInspectionResult(
+    val isEncrypted: Boolean,
+    val requiresOpenPassword: Boolean,
+    val pageCount: Int?,
+    val metadata: PdfMetadataSnapshot = PdfMetadataSnapshot()
+)
 
 object PdfToolkitEngine {
 
@@ -459,6 +476,37 @@ object PdfToolkitEngine {
 
     // ===================== PDF SECURITY =====================
 
+    // ===================== SECURITY & METADATA =====================
+
+    suspend fun inspectPdfSecurityAndMetadata(
+        inputFile: File
+    ): PdfSecurityInspectionResult = withContext(Dispatchers.IO) {
+        try {
+            PDDocument.load(inputFile).use { doc ->
+                val info = doc.documentInformation
+                PdfSecurityInspectionResult(
+                    isEncrypted = doc.isEncrypted,
+                    requiresOpenPassword = false,
+                    pageCount = doc.numberOfPages,
+                    metadata = PdfMetadataSnapshot(
+                        title = info?.title.orEmpty(),
+                        author = info?.author.orEmpty(),
+                        subject = info?.subject.orEmpty(),
+                        keywords = info?.keywords.orEmpty(),
+                        creator = info?.creator.orEmpty()
+                    )
+                )
+            }
+        } catch (_: InvalidPasswordException) {
+            PdfSecurityInspectionResult(
+                isEncrypted = true,
+                requiresOpenPassword = true,
+                pageCount = null,
+                metadata = PdfMetadataSnapshot()
+            )
+        }
+    }
+
     suspend fun addPasswordProtection(
         inputFile: File,
         userPassword: String,
@@ -466,22 +514,36 @@ object PdfToolkitEngine {
         allowPrint: Boolean,
         allowCopy: Boolean,
         allowModify: Boolean,
-        outputFile: File
-    ) = withContext(Dispatchers.IO) {
-        require(userPassword.isNotEmpty()) { "User password cannot be empty." }
-        PDDocument.load(inputFile).use { doc ->
-            val ap = AccessPermission().apply {
-                setCanPrint(allowPrint)
-                setCanExtractContent(allowCopy)
-                setCanModify(allowModify)
-                setCanModifyAnnotations(allowModify)
+        outputFile: File,
+        encryptionKeyLengthBits: Int = 128
+    ): Int = withContext(Dispatchers.IO) {
+        require(userPassword.isNotEmpty()) { "Password cannot be empty." }
+        val keyLen = if (encryptionKeyLengthBits == 256) 256 else 128
+        try {
+            PDDocument.load(inputFile).use { doc ->
+                val pages = doc.numberOfPages
+                val ap = AccessPermission().apply {
+                    setCanPrint(allowPrint)
+                    setCanPrintDegraded(allowPrint)
+                    setCanExtractContent(allowCopy)
+                    setCanExtractForAccessibility(allowCopy || allowPrint)
+                    setCanModify(allowModify)
+                    setCanModifyAnnotations(allowModify)
+                    setCanFillInForm(allowModify)
+                    setCanAssembleDocument(allowModify)
+                }
+                val resolvedOwner = ownerPassword.ifBlank { userPassword }
+                val spp = StandardProtectionPolicy(resolvedOwner, userPassword, ap).apply {
+                    encryptionKeyLength = keyLen
+                    isPreferAES = true
+                    permissions = ap
+                }
+                doc.protect(spp)
+                doc.save(outputFile)
+                pages
             }
-            val spp = StandardProtectionPolicy(ownerPassword.ifBlank { userPassword }, userPassword, ap).apply {
-                encryptionKeyLength = 128
-                permissions = ap
-            }
-            doc.protect(spp)
-            doc.save(outputFile)
+        } catch (_: InvalidPasswordException) {
+            throw IllegalStateException("This PDF is already password-protected. Unlock it first before setting a new password.")
         }
     }
 
@@ -489,10 +551,16 @@ object PdfToolkitEngine {
         inputFile: File,
         currentPassword: String,
         outputFile: File
-    ) = withContext(Dispatchers.IO) {
-        PDDocument.load(inputFile, currentPassword).use { doc ->
-            doc.isAllSecurityToBeRemoved = true
-            doc.save(outputFile)
+    ): Int = withContext(Dispatchers.IO) {
+        try {
+            PDDocument.load(inputFile, currentPassword).use { doc ->
+                val pages = doc.numberOfPages
+                doc.isAllSecurityToBeRemoved = true
+                doc.save(outputFile)
+                pages
+            }
+        } catch (_: InvalidPasswordException) {
+            throw IllegalArgumentException("Incorrect PDF password. Please check and try again.")
         }
     }
 
@@ -502,17 +570,24 @@ object PdfToolkitEngine {
         author: String,
         subject: String,
         keywords: String,
-        outputFile: File
-    ) = withContext(Dispatchers.IO) {
-        PDDocument.load(inputFile).use { doc ->
-            val info = doc.documentInformation
-            info.title = title
-            info.author = author
-            info.subject = subject
-            info.keywords = keywords
-            info.creator = "SF Editor"
-            doc.documentInformation = info
-            doc.save(outputFile)
+        outputFile: File,
+        creator: String = "SF Editor"
+    ): Int = withContext(Dispatchers.IO) {
+        try {
+            PDDocument.load(inputFile).use { doc ->
+                val pages = doc.numberOfPages
+                val info = doc.documentInformation ?: PDDocumentInformation()
+                info.title = title.trim().ifEmpty { null }
+                info.author = author.trim().ifEmpty { null }
+                info.subject = subject.trim().ifEmpty { null }
+                info.keywords = keywords.trim().ifEmpty { null }
+                info.creator = creator.trim().ifEmpty { null }
+                doc.documentInformation = info
+                doc.save(outputFile)
+                pages
+            }
+        } catch (_: InvalidPasswordException) {
+            throw IllegalStateException("This PDF is password-protected. Unlock it first before editing metadata.")
         }
     }
 

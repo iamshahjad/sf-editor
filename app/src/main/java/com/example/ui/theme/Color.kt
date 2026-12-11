@@ -71,3 +71,4 @@ val Slate400 = BrandDarkTextSecondary
 val Slate600 = BrandTextSecondary
 val Slate800 = BrandDarkSurface
 val Slate900 = BrandTextPrimary
+val SecurityActionPurple = Color(0xFF7C3AED)

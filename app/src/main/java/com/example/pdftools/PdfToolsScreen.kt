@@ -140,12 +140,14 @@ fun PdfToolsScreen(
     onOpenOcr: () -> Unit,
     onOpenAi: () -> Unit,
     onOpenScanner: () -> Unit,
-    onOpenEditorForDoc: (Long, Boolean) -> Unit
+    onOpenEditorForDoc: (Long, Boolean) -> Unit,
+    onOpenWatermarkStudio: (Long) -> Unit = {},
+    onOpenSecurityWorkspace: (SecurityMetadataTool, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var pendingToolForPicker by remember { mutableStateOf<PdfToolId?>(null) }
+    var pendingToolName by rememberSaveable { mutableStateOf<String?>(null) }
     var activeTool by remember { mutableStateOf<PdfToolId?>(null) }
     var pickedPrimaryDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var pickedMergeDocs by remember { mutableStateOf<List<DocumentEntity>>(emptyList()) }
@@ -161,8 +163,8 @@ fun PdfToolsScreen(
     val singlePdfPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val targetTool = pendingToolForPicker ?: activeTool
-        pendingToolForPicker = null
+        val targetTool = pendingToolName?.let { runCatching { PdfToolId.valueOf(it) }.getOrNull() }
+        pendingToolName = null
         if (uri != null && targetTool != null) {
             context.takePersistableReadPermissionSafe(uri)
             scope.launch {
@@ -170,9 +172,26 @@ fun PdfToolsScreen(
                 errorMessage = null
                 try {
                     val doc = container.repository.importFromSafUri(uri)
-                    pickedPrimaryDoc = doc
-                    pickedDonorDoc = null
-                    activeTool = targetTool
+                    val securityTool = SecurityMetadataTool.fromToolId(targetTool)
+                    when {
+                        targetTool == PdfToolId.WATERMARK -> {
+                            activeTool = null
+                            pickedPrimaryDoc = null
+                            pickedDonorDoc = null
+                            onOpenWatermarkStudio(doc.id)
+                        }
+                        securityTool != null -> {
+                            activeTool = null
+                            pickedPrimaryDoc = null
+                            pickedDonorDoc = null
+                            onOpenSecurityWorkspace(securityTool, doc.id)
+                        }
+                        else -> {
+                            pickedPrimaryDoc = doc
+                            pickedDonorDoc = null
+                            activeTool = targetTool
+                        }
+                    }
                 } catch (e: Exception) {
                     errorMessage = e.localizedMessage ?: "Failed to load selected PDF."
                 } finally {
@@ -186,8 +205,8 @@ fun PdfToolsScreen(
     val multiPdfPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        val targetTool = pendingToolForPicker ?: activeTool
-        pendingToolForPicker = null
+        val targetTool = pendingToolName?.let { runCatching { PdfToolId.valueOf(it) }.getOrNull() } ?: activeTool
+        pendingToolName = null
         if (uris.isNotEmpty() && targetTool == PdfToolId.MERGE) {
             scope.launch {
                 isRunning = true
@@ -289,6 +308,11 @@ fun PdfToolsScreen(
     }
 
     fun launchToolPicker(tool: PdfToolId) {
+        // Always clear any previously active dialog or cached PDF before launching system picker
+        activeTool = null
+        pickedPrimaryDoc = null
+        pickedDonorDoc = null
+        pickedMergeDocs = emptyList()
         when (tool) {
             PdfToolId.IMAGES_TO_PDF -> launchMultiImagePicker()
             PdfToolId.WORD_TO_PDF -> {
@@ -297,14 +321,11 @@ fun PdfToolsScreen(
                 )
             }
             PdfToolId.MERGE -> {
-                pendingToolForPicker = PdfToolId.MERGE
-                pickedMergeDocs = emptyList()
+                pendingToolName = PdfToolId.MERGE.name
                 multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
             }
             else -> {
-                pendingToolForPicker = tool
-                pickedPrimaryDoc = null
-                pickedDonorDoc = null
+                pendingToolName = tool.name
                 singlePdfPickerLauncher.launch(arrayOf("application/pdf"))
             }
         }
@@ -443,18 +464,30 @@ fun PdfToolsScreen(
         }
     }
 
-    activeTool?.let { tool ->
+    val currentActiveTool = activeTool
+    val hasPickedFreshPdf = when (currentActiveTool) {
+        null,
+        PdfToolId.WATERMARK,
+        PdfToolId.ADD_PASSWORD,
+        PdfToolId.REMOVE_PASSWORD,
+        PdfToolId.EDIT_METADATA -> false
+        PdfToolId.MERGE -> pickedMergeDocs.isNotEmpty()
+        else -> pickedPrimaryDoc != null
+    }
+    if (currentActiveTool != null && hasPickedFreshPdf) {
         PdfToolRunnerDialog(
-            tool = tool,
+            tool = currentActiveTool,
             pickedDoc = pickedPrimaryDoc,
             pickedMergeDocs = pickedMergeDocs,
             pickedDonorDoc = pickedDonorDoc,
             onChangePrimaryPdf = {
-                pendingToolForPicker = tool
+                activeTool = null
+                pickedPrimaryDoc = null
+                pendingToolName = currentActiveTool.name
                 singlePdfPickerLauncher.launch(arrayOf("application/pdf"))
             },
             onAddMoreMergePdfs = {
-                pendingToolForPicker = PdfToolId.MERGE
+                pendingToolName = PdfToolId.MERGE.name
                 multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
             },
             onPickDonorPdf = {
@@ -468,6 +501,9 @@ fun PdfToolsScreen(
             },
             onRunTool = { block ->
                 activeTool = null
+                pickedPrimaryDoc = null
+                pickedMergeDocs = emptyList()
+                pickedDonorDoc = null
                 scope.launch {
                     isRunning = true
                     errorMessage = null
@@ -509,20 +545,8 @@ private fun PdfToolRunnerDialog(
     var compressionLevel by remember { mutableStateOf(CompressionLevel.MEDIUM) }
     var pageNumberPos by remember { mutableStateOf(PageNumberPosition.BOTTOM_CENTER) }
 
-    var passwordInput by remember { mutableStateOf("") }
-    var ownerPwdInput by remember { mutableStateOf("") }
-    var allowPrint by remember { mutableStateOf(true) }
-    var allowCopy by remember { mutableStateOf(false) }
-    var allowModify by remember { mutableStateOf(false) }
-
-    var watermarkText by remember { mutableStateOf("CONFIDENTIAL") }
-    var headerText by remember { mutableStateOf("SF Editor Document") }
-    var footerText by remember { mutableStateOf("Private & Confidential") }
-
-    var metaTitle by remember { mutableStateOf("") }
-    var metaAuthor by remember { mutableStateOf("") }
-    var metaSubject by remember { mutableStateOf("") }
-    var metaKeywords by remember { mutableStateOf("") }
+    var headerText by remember(pickedDoc?.id) { mutableStateOf("") }
+    var footerText by remember(pickedDoc?.id) { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -715,49 +739,6 @@ private fun PdfToolRunnerDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        PdfToolId.ADD_PASSWORD -> {
-                            OutlinedTextField(
-                                value = passwordInput,
-                                onValueChange = { passwordInput = it },
-                                label = { Text("Open Password (Required)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = ownerPwdInput,
-                                onValueChange = { ownerPwdInput = it },
-                                label = { Text("Owner Password (Optional)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = allowPrint, onCheckedChange = { allowPrint = it })
-                                Text("Allow Printing")
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = allowCopy, onCheckedChange = { allowCopy = it })
-                                Text("Allow Text Copying")
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = allowModify, onCheckedChange = { allowModify = it })
-                                Text("Allow Modifications")
-                            }
-                        }
-                        PdfToolId.REMOVE_PASSWORD -> {
-                            OutlinedTextField(
-                                value = passwordInput,
-                                onValueChange = { passwordInput = it },
-                                label = { Text("Current PDF Password") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        PdfToolId.EDIT_METADATA -> {
-                            OutlinedTextField(value = metaTitle, onValueChange = { metaTitle = it }, label = { Text("Title") })
-                            OutlinedTextField(value = metaAuthor, onValueChange = { metaAuthor = it }, label = { Text("Author") })
-                            OutlinedTextField(value = metaSubject, onValueChange = { metaSubject = it }, label = { Text("Subject") })
-                            OutlinedTextField(value = metaKeywords, onValueChange = { metaKeywords = it }, label = { Text("Keywords") })
-                        }
                         PdfToolId.PAGE_NUMBERS -> {
                             PageNumberPosition.entries.forEach { pos ->
                                 FilterChip(
@@ -767,17 +748,30 @@ private fun PdfToolRunnerDialog(
                                 )
                             }
                         }
-                        PdfToolId.WATERMARK -> {
+                        PdfToolId.HEADER_FOOTER -> {
                             OutlinedTextField(
-                                value = watermarkText,
-                                onValueChange = { watermarkText = it },
-                                label = { Text("Watermark Text") },
+                                value = headerText,
+                                onValueChange = { headerText = it },
+                                label = { Text("Header Text") },
+                                placeholder = { Text("e.g., Document Title") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = footerText,
+                                onValueChange = { footerText = it },
+                                label = { Text("Footer Text") },
+                                placeholder = { Text("e.g., Confidential") },
+                                singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        PdfToolId.HEADER_FOOTER -> {
-                            OutlinedTextField(value = headerText, onValueChange = { headerText = it }, label = { Text("Header Text") })
-                            OutlinedTextField(value = footerText, onValueChange = { footerText = it }, label = { Text("Footer Text") })
+                        PdfToolId.REPAIR_PDF -> {
+                            Text(
+                                "Rebuilds the PDF cross-reference table and object streams into a clean, standards-compliant PDF copy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         else -> Unit
                     }
@@ -904,35 +898,11 @@ private fun PdfToolRunnerDialog(
                                 repo.registerLocalFile(out, out.name, fm.guessMimeType("xlsx"), 1)
                                 "Created Excel workbook ${out.name} ($rows row(s))" to null
                             }
-                            PdfToolId.ADD_PASSWORD -> {
-                                val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Protected", "pdf")
-                                PdfToolkitEngine.addPasswordProtection(srcFile, passwordInput, ownerPwdInput, allowPrint, allowCopy, allowModify, out)
-                                val saved = repo.registerLocalFile(out, out.name, "application/pdf", doc.pageCount)
-                                "AES-128 password protection applied -> ${saved.name}" to saved.id
-                            }
-                            PdfToolId.REMOVE_PASSWORD -> {
-                                val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Unlocked", "pdf")
-                                PdfToolkitEngine.removePasswordProtection(srcFile, passwordInput, out)
-                                val saved = repo.registerLocalFile(out, out.name, "application/pdf")
-                                "Password removed -> ${saved.name}" to saved.id
-                            }
-                            PdfToolId.EDIT_METADATA -> {
-                                val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Meta", "pdf")
-                                PdfToolkitEngine.updateMetadata(srcFile, metaTitle, metaAuthor, metaSubject, metaKeywords, out)
-                                val saved = repo.registerLocalFile(out, out.name, "application/pdf", doc.pageCount)
-                                "Metadata updated -> ${saved.name}" to saved.id
-                            }
                             PdfToolId.PAGE_NUMBERS -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Numbered", "pdf")
                                 val pages = PdfToolkitEngine.addPageNumbers(srcFile, pageNumberPos, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
                                 "Stamped page numbers on $pages page(s) -> ${saved.name}" to saved.id
-                            }
-                            PdfToolId.WATERMARK -> {
-                                val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Watermarked", "pdf")
-                                val pages = PdfToolkitEngine.addWatermark(srcFile, watermarkText, 0.25f, out)
-                                val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Watermark applied to $pages page(s) -> ${saved.name}" to saved.id
                             }
                             PdfToolId.HEADER_FOOTER -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_HeaderFooter", "pdf")

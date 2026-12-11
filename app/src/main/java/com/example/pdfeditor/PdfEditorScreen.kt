@@ -6,14 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +17,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +35,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,7 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,24 +62,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
 import com.example.core.ui.SfStatusBanner
@@ -102,12 +79,13 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sin
+
+private sealed interface TextEditorModalState {
+    data class AddNew(val normPos: Pair<Float, Float>) : TextEditorModalState
+    data class ManualReplace(val normPos: Pair<Float, Float>) : TextEditorModalState
+    data class EditDetectedBlock(val block: DetectedPdfTextBlock) : TextEditorModalState
+    data class EditPlacedText(val element: TextElement) : TextEditorModalState
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,7 +98,6 @@ fun PdfEditorScreen(
 ) {
     val scope = rememberCoroutineScope()
     val engine = remember { PdfRendererEngine(container.fileManager.tempDir) }
-    val density = LocalDensity.current
 
     var docEntity by remember { mutableStateOf<DocumentEntity?>(null) }
     var sourceFile by remember { mutableStateOf<File?>(null) }
@@ -128,27 +105,31 @@ fun PdfEditorScreen(
     var currentPage by remember { mutableIntStateOf(0) }
     var pageBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var textLayerReport by remember { mutableStateOf<PageTextLayerReport?>(null) }
+    var detectedTextBlocks by remember { mutableStateOf<List<DetectedPdfTextBlock>>(emptyList()) }
+    var isExtractingTextBlocks by remember { mutableStateOf(false) }
 
     var activeTool by remember { mutableStateOf(initialTool) }
     var activeColorArgb by remember { mutableIntStateOf(0xFF1D63ED.toInt()) }
     var activeFontSize by remember { mutableFloatStateOf(16f) }
     var selectedElementId by remember { mutableStateOf<String?>(null) }
 
+    // Unified Viewport Zoom & Pan State
+    var zoomScale by remember { mutableFloatStateOf(1.0f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize(1, 1)) }
+    var fittedPageW by remember { mutableFloatStateOf(1f) }
+    var fittedPageH by remember { mutableFloatStateOf(1f) }
+
     // Undo / Redo Command Stack
     var elements by remember { mutableStateOf<List<PdfAnnotationElement>>(emptyList()) }
     var undoStack by remember { mutableStateOf<List<List<PdfAnnotationElement>>>(emptyList()) }
     var redoStack by remember { mutableStateOf<List<List<PdfAnnotationElement>>>(emptyList()) }
 
-    var activeFreehandPoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
-    var activeDragStart by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-    var activeDragEnd by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-    var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
-
-    var showTextDialog by remember { mutableStateOf(false) }
-    var pendingTapNorm by remember { mutableStateOf(0.2f to 0.25f) }
-    var textDialogIsReplace by remember { mutableStateOf(false) }
+    var textModalState by remember { mutableStateOf<TextEditorModalState?>(null) }
+    var editingStickyNote by remember { mutableStateOf<StickyNoteElement?>(null) }
     var showNoteDialog by remember { mutableStateOf(false) }
-    var showSignatureDialog by remember { mutableStateOf(initialTool == EditorTool.SIGNATURE) }
+    var pendingNoteNorm by remember { mutableStateOf(0.2f to 0.25f) }
+    var showSignatureSheet by remember { mutableStateOf(initialTool == EditorTool.SIGNATURE) }
     var showSaveConfirm by remember { mutableStateOf(false) }
 
     var isSaving by remember { mutableStateOf(false) }
@@ -159,6 +140,11 @@ fun PdfEditorScreen(
         undoStack = (undoStack + listOf(elements)).takeLast(40)
         redoStack = emptyList()
         elements = newList
+    }
+
+    fun snapshotForLiveDrag() {
+        undoStack = (undoStack + listOf(elements)).takeLast(40)
+        redoStack = emptyList()
     }
 
     fun undo() {
@@ -176,6 +162,15 @@ fun PdfEditorScreen(
         redoStack = redoStack.dropLast(1)
     }
 
+    /** Computes the normalized center of the currently visible PDF viewport. */
+    fun visibleViewportCenterNorm(): Pair<Float, Float> {
+        val safeW = fittedPageW.coerceAtLeast(1f)
+        val safeH = fittedPageH.coerceAtLeast(1f)
+        val nx = (0.5f - panOffset.x / (zoomScale * safeW)).coerceIn(0.10f, 0.85f)
+        val ny = (0.5f - panOffset.y / (zoomScale * safeH)).coerceIn(0.10f, 0.85f)
+        return nx to ny
+    }
+
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -183,18 +178,25 @@ fun PdfEditorScreen(
             scope.launch {
                 val bmp = container.fileManager.decodeSampledBitmapFromUri(uri, 1000)
                 if (bmp != null) {
-                    val tempImg = container.fileManager.createUniqueFile(container.fileManager.tempDir, "embed_${System.nanoTime()}", "png")
+                    val tempImg = container.fileManager.createUniqueFile(
+                        container.fileManager.tempDir,
+                        "embed_${System.nanoTime()}",
+                        "png"
+                    )
                     withContext(Dispatchers.IO) {
                         FileOutputStream(tempImg).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     }
                     val aspect = bmp.height.toFloat() / bmp.width.coerceAtLeast(1)
+                    val pageAspect = (pageBitmap?.width?.toFloat() ?: 612f) /
+                        (pageBitmap?.height?.coerceAtLeast(1)?.toFloat() ?: 792f)
                     bmp.recycle()
                     val wNorm = 0.30f
-                    val hNorm = (wNorm * aspect * 0.72f).coerceIn(0.08f, 0.45f)
+                    val hNorm = (wNorm * aspect * pageAspect).coerceIn(0.06f, 0.50f)
+                    val (cx, cy) = visibleViewportCenterNorm()
                     val newImg = ImageElement(
                         pageIndex = currentPage,
-                        xNorm = 0.32f,
-                        yNorm = 0.32f,
+                        xNorm = (cx - wNorm / 2f).coerceIn(0.02f, 1f - wNorm),
+                        yNorm = (cy - hNorm / 2f).coerceIn(0.02f, 1f - hNorm),
                         widthNorm = wNorm,
                         heightNorm = hNorm,
                         imagePath = tempImg.absolutePath
@@ -202,7 +204,7 @@ fun PdfEditorScreen(
                     pushMutation(elements + newImg)
                     selectedElementId = newImg.id
                     activeTool = EditorTool.SELECT
-                    statusBanner = "Image placed — drag to move or use controls to resize/rotate"
+                    statusBanner = "Image placed — drag to move or drag any corner handle to resize"
                 }
             }
         }
@@ -217,7 +219,8 @@ fun PdfEditorScreen(
             when (val res = engine.openPdf(file)) {
                 is PdfRendererEngine.OpenResult.Opened -> {
                     pageCount = res.pageCount
-                    pageBitmap = engine.renderPage(0, 1080)
+                    val rendered = engine.renderPage(0, 1280)
+                    pageBitmap = rendered
                     textLayerReport = PdfEditorEngine.inspectPageTextLayer(file, 0)
                 }
                 is PdfRendererEngine.OpenResult.PasswordRequired -> {
@@ -234,9 +237,31 @@ fun PdfEditorScreen(
 
     LaunchedEffect(currentPage, sourceFile) {
         val file = sourceFile ?: return@LaunchedEffect
-        pageBitmap = engine.renderPage(currentPage, 1080)
+        val rendered = engine.renderPage(currentPage, 1280)
+        pageBitmap = rendered
         textLayerReport = PdfEditorEngine.inspectPageTextLayer(file, currentPage)
+        detectedTextBlocks = emptyList()
         selectedElementId = null
+        zoomScale = 1.0f
+        panOffset = Offset.Zero
+    }
+
+    // Extract PDFBox (or ML Kit OCR fallback) text blocks whenever Edit Text tool is active on the current page
+    LaunchedEffect(activeTool, currentPage, sourceFile, pageBitmap) {
+        val file = sourceFile ?: return@LaunchedEffect
+        val bmp = pageBitmap ?: return@LaunchedEffect
+        if (activeTool == EditorTool.REPLACE_TEXT && detectedTextBlocks.isEmpty()) {
+            isExtractingTextBlocks = true
+            val blocks = PdfEditorEngine.extractPageTextBlocks(file, currentPage, bmp)
+            detectedTextBlocks = blocks
+            isExtractingTextBlocks = false
+            statusBanner = if (blocks.isNotEmpty()) {
+                val srcLabel = if (blocks.first().fromOcr) "via on-device OCR" else "from PDF text layer"
+                "Tap any outlined text block to edit in place (${blocks.size} blocks detected $srcLabel)"
+            } else {
+                "Tap anywhere on the page to cover & place replacement text"
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -329,8 +354,8 @@ fun PdfEditorScreen(
                                     pushMutation(elements.map {
                                         if (it.id == selectedElement.id && it is ImageElement) {
                                             it.copy(
-                                                widthNorm = (it.widthNorm * 0.85f).coerceAtLeast(0.08f),
-                                                heightNorm = (it.heightNorm * 0.85f).coerceAtLeast(0.05f)
+                                                widthNorm = (it.widthNorm * 0.85f).coerceAtLeast(0.06f),
+                                                heightNorm = (it.heightNorm * 0.85f).coerceAtLeast(0.04f)
                                             )
                                         } else it
                                     })
@@ -341,8 +366,8 @@ fun PdfEditorScreen(
                                     pushMutation(elements.map {
                                         if (it.id == selectedElement.id && it is ImageElement) {
                                             it.copy(
-                                                widthNorm = (it.widthNorm * 1.18f).coerceAtMost(0.85f),
-                                                heightNorm = (it.heightNorm * 1.18f).coerceAtMost(0.65f)
+                                                widthNorm = (it.widthNorm * 1.18f).coerceAtMost(0.92f),
+                                                heightNorm = (it.heightNorm * 1.18f).coerceAtMost(0.82f)
                                             )
                                         } else it
                                     })
@@ -362,7 +387,7 @@ fun PdfEditorScreen(
                                 IconButton(onClick = {
                                     pushMutation(elements.map {
                                         if (it.id == selectedElement.id && it is TextElement) {
-                                            it.copy(fontSizePt = (it.fontSizePt - 2f).coerceAtLeast(8f))
+                                            it.copy(fontSizePt = (it.fontSizePt - 2f).coerceAtLeast(6f))
                                         } else it
                                     })
                                 }) {
@@ -371,7 +396,7 @@ fun PdfEditorScreen(
                                 IconButton(onClick = {
                                     pushMutation(elements.map {
                                         if (it.id == selectedElement.id && it is TextElement) {
-                                            it.copy(fontSizePt = (it.fontSizePt + 2f).coerceAtMost(48f))
+                                            it.copy(fontSizePt = (it.fontSizePt + 2f).coerceAtMost(64f))
                                         } else it
                                     })
                                 }) {
@@ -397,7 +422,7 @@ fun PdfEditorScreen(
                         }
                     }
 
-                    // Color Palette + Page Switcher
+                    // Color Palette + Page Switcher (Preserved Unchanged)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -438,7 +463,7 @@ fun PdfEditorScreen(
                         }
                     }
 
-                    // Tools Ribbon
+                    // Tools Ribbon (Preserved Unchanged)
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -454,13 +479,14 @@ fun PdfEditorScreen(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         }
-                                        EditorTool.SIGNATURE -> showSignatureDialog = true
+                                        EditorTool.SIGNATURE -> showSignatureSheet = true
                                         EditorTool.DATE_STAMP -> {
                                             val today = SimpleDateFormat("MMM dd, yyyy", Locale.US).format(Date())
+                                            val (cx, cy) = visibleViewportCenterNorm()
                                             val stamp = TextElement(
                                                 pageIndex = currentPage,
-                                                xNorm = 0.62f,
-                                                yNorm = 0.84f,
+                                                xNorm = (cx - 0.10f).coerceIn(0.04f, 0.78f),
+                                                yNorm = cy.coerceIn(0.04f, 0.90f),
                                                 text = today,
                                                 fontSizePt = 13f,
                                                 colorArgb = activeColorArgb
@@ -468,14 +494,11 @@ fun PdfEditorScreen(
                                             pushMutation(elements + stamp)
                                             selectedElementId = stamp.id
                                             activeTool = EditorTool.SELECT
-                                            statusBanner = "Date stamp added — drag to reposition"
+                                            statusBanner = "Date stamp added — drag to reposition or resize"
                                         }
                                         EditorTool.REPLACE_TEXT -> {
-                                            val report = textLayerReport
-                                            statusBanner = if (report?.hasExtractableText == true) {
-                                                "Tap over text to cover & replace (${report.characterCount} chars detected on this page)"
-                                            } else {
-                                                "Notice: This page appears scanned/flattened with no editable text layer. Tap to place an opaque white cover + replacement text."
+                                            if (detectedTextBlocks.isNotEmpty()) {
+                                                statusBanner = "Tap any outlined text block to edit in place (${detectedTextBlocks.size} blocks detected)"
                                             }
                                         }
                                         else -> Unit
@@ -504,459 +527,246 @@ fun PdfEditorScreen(
                 SfStatusBanner(message = it, isError = false, onDismiss = { statusBanner = null })
             }
 
-            // Interactive PDF Canvas Area
+            // Interactive Zoomable & Pannable PDF Canvas Area
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFE2E8F0))
-                    .padding(6.dp),
+                    .background(Color(0xFFE2E8F0)),
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = pageBitmap
                 if (bmp == null) {
                     CircularProgressIndicator()
                 } else {
-                    val pageElements = elements.filter { it.pageIndex == currentPage }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onSizeChanged { canvasSize = it }
-                            .background(Color.White)
-                            .pointerInput(activeTool, currentPage, canvasSize, activeColorArgb) {
-                                detectTapGestures { offset ->
-                                    if (canvasSize.width <= 1 || canvasSize.height <= 1) return@detectTapGestures
-                                    val nx = (offset.x / canvasSize.width).coerceIn(0.02f, 0.92f)
-                                    val ny = (offset.y / canvasSize.height).coerceIn(0.04f, 0.94f)
-                                    when (activeTool) {
-                                        EditorTool.ADD_TEXT -> {
-                                            pendingTapNorm = nx to ny
-                                            textDialogIsReplace = false
-                                            showTextDialog = true
-                                        }
-                                        EditorTool.REPLACE_TEXT -> {
-                                            pendingTapNorm = nx to ny
-                                            textDialogIsReplace = true
-                                            showTextDialog = true
-                                        }
-                                        EditorTool.STICKY_NOTE -> {
-                                            pendingTapNorm = nx to ny
-                                            showNoteDialog = true
-                                        }
-                                        else -> selectedElementId = null
-                                    }
-                                }
-                            }
-                            .pointerInput(activeTool, currentPage, canvasSize, activeColorArgb) {
-                                detectDragGestures(
-                                    onDragStart = { start ->
-                                        if (canvasSize.width <= 1 || canvasSize.height <= 1) return@detectDragGestures
-                                        val pt = (start.x / canvasSize.width).coerceIn(0f, 1f) to
-                                            (start.y / canvasSize.height).coerceIn(0f, 1f)
-                                        when (activeTool) {
-                                            EditorTool.FREEHAND -> activeFreehandPoints = listOf(pt)
-                                            EditorTool.HIGHLIGHT, EditorTool.UNDERLINE, EditorTool.STRIKETHROUGH,
-                                            EditorTool.SHAPE_RECT, EditorTool.SHAPE_CIRCLE, EditorTool.SHAPE_ARROW -> {
-                                                activeDragStart = pt
-                                                activeDragEnd = pt
-                                            }
-                                            else -> Unit
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        when (activeTool) {
-                                            EditorTool.FREEHAND -> {
-                                                if (activeFreehandPoints.size > 1) {
-                                                    pushMutation(
-                                                        elements + FreehandElement(
-                                                            pageIndex = currentPage,
-                                                            points = activeFreehandPoints,
-                                                            colorArgb = activeColorArgb
-                                                        )
-                                                    )
-                                                }
-                                                activeFreehandPoints = emptyList()
-                                            }
-                                            EditorTool.HIGHLIGHT, EditorTool.UNDERLINE, EditorTool.STRIKETHROUGH -> {
-                                                val s = activeDragStart
-                                                val e = activeDragEnd
-                                                if (s != null && e != null) {
-                                                    val style = when (activeTool) {
-                                                        EditorTool.HIGHLIGHT -> MarkupStyle.HIGHLIGHT
-                                                        EditorTool.UNDERLINE -> MarkupStyle.UNDERLINE
-                                                        else -> MarkupStyle.STRIKETHROUGH
-                                                    }
-                                                    val color = if (style == MarkupStyle.HIGHLIGHT) 0xFFFACC15.toInt() else activeColorArgb
-                                                    val w = kotlin.math.abs(e.first - s.first).coerceAtLeast(0.06f)
-                                                    val h = kotlin.math.abs(e.second - s.second).coerceAtLeast(0.025f)
-                                                    pushMutation(
-                                                        elements + MarkupElement(
-                                                            pageIndex = currentPage,
-                                                            xNorm = min(s.first, e.first),
-                                                            yNorm = min(s.second, e.second),
-                                                            widthNorm = w,
-                                                            heightNorm = h,
-                                                            style = style,
-                                                            colorArgb = color
-                                                        )
-                                                    )
-                                                }
-                                                activeDragStart = null
-                                                activeDragEnd = null
-                                            }
-                                            EditorTool.SHAPE_RECT, EditorTool.SHAPE_CIRCLE, EditorTool.SHAPE_ARROW -> {
-                                                val s = activeDragStart
-                                                val e = activeDragEnd
-                                                if (s != null && e != null) {
-                                                    val kind = when (activeTool) {
-                                                        EditorTool.SHAPE_RECT -> ShapeKind.RECTANGLE
-                                                        EditorTool.SHAPE_CIRCLE -> ShapeKind.CIRCLE
-                                                        else -> ShapeKind.ARROW
-                                                    }
-                                                    pushMutation(
-                                                        elements + ShapeElement(
-                                                            pageIndex = currentPage,
-                                                            kind = kind,
-                                                            startX = s.first,
-                                                            startY = s.second,
-                                                            endX = e.first,
-                                                            endY = e.second,
-                                                            colorArgb = activeColorArgb
-                                                        )
-                                                    )
-                                                }
-                                                activeDragStart = null
-                                                activeDragEnd = null
-                                            }
-                                            else -> Unit
-                                        }
-                                    },
-                                    onDrag = { change, _ ->
-                                        if (activeTool == EditorTool.SELECT) return@detectDragGestures
-                                        change.consume()
-                                        val pt = (change.position.x / canvasSize.width).coerceIn(0f, 1f) to
-                                            (change.position.y / canvasSize.height).coerceIn(0f, 1f)
-                                        if (activeTool == EditorTool.FREEHAND) {
-                                            activeFreehandPoints = activeFreehandPoints + pt
-                                        } else if (activeDragStart != null) {
-                                            activeDragEnd = pt
-                                        }
-                                    }
-                                )
-                            }
-                    ) {
-                        // Underlying PDF page render
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Editable PDF page",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.FillBounds
-                        )
-
-                        // Vector Overlay Canvas (Markups, Freehand, Shapes)
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            pageElements.forEach { el ->
-                                when (el) {
-                                    is MarkupElement -> {
-                                        val x = el.xNorm * size.width
-                                        val y = el.yNorm * size.height
-                                        val w = el.widthNorm * size.width
-                                        val h = el.heightNorm * size.height
-                                        when (el.style) {
-                                            MarkupStyle.HIGHLIGHT -> drawRect(
-                                                color = Color(el.colorArgb).copy(alpha = 0.36f),
-                                                topLeft = Offset(x, y),
-                                                size = Size(w, h)
-                                            )
-                                            MarkupStyle.UNDERLINE -> drawLine(
-                                                color = Color(el.colorArgb),
-                                                start = Offset(x, y + h),
-                                                end = Offset(x + w, y + h),
-                                                strokeWidth = 4f
-                                            )
-                                            MarkupStyle.STRIKETHROUGH -> drawLine(
-                                                color = Color(el.colorArgb),
-                                                start = Offset(x, y + h / 2f),
-                                                end = Offset(x + w, y + h / 2f),
-                                                strokeWidth = 4f
-                                            )
-                                        }
-                                    }
-                                    is FreehandElement -> {
-                                        if (el.points.size > 1) {
-                                            val p = Path().apply {
-                                                moveTo(el.points.first().first * size.width, el.points.first().second * size.height)
-                                                for (i in 1 until el.points.size) {
-                                                    lineTo(el.points[i].first * size.width, el.points[i].second * size.height)
-                                                }
-                                            }
-                                            drawPath(
-                                                p,
-                                                Color(el.colorArgb),
-                                                style = Stroke(width = el.strokeWidthPt * 2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                            )
-                                        }
-                                    }
-                                    is ShapeElement -> {
-                                        drawLiveShape(
-                                            kind = el.kind,
-                                            start = Offset(el.startX * size.width, el.startY * size.height),
-                                            end = Offset(el.endX * size.width, el.endY * size.height),
-                                            color = Color(el.colorArgb)
-                                        )
-                                    }
-                                    else -> Unit
-                                }
-                            }
-
-                            // Active in-progress stroke / drag preview
-                            if (activeFreehandPoints.size > 1) {
-                                val p = Path().apply {
-                                    moveTo(activeFreehandPoints.first().first * size.width, activeFreehandPoints.first().second * size.height)
-                                    for (i in 1 until activeFreehandPoints.size) {
-                                        lineTo(activeFreehandPoints[i].first * size.width, activeFreehandPoints[i].second * size.height)
-                                    }
-                                }
-                                drawPath(p, Color(activeColorArgb), style = Stroke(width = 5f, cap = StrokeCap.Round))
-                            }
-                            val ds = activeDragStart
-                            val de = activeDragEnd
-                            if (ds != null && de != null) {
-                                val startPx = Offset(ds.first * size.width, ds.second * size.height)
-                                val endPx = Offset(de.first * size.width, de.second * size.height)
-                                when (activeTool) {
-                                    EditorTool.SHAPE_RECT -> drawLiveShape(ShapeKind.RECTANGLE, startPx, endPx, Color(activeColorArgb))
-                                    EditorTool.SHAPE_CIRCLE -> drawLiveShape(ShapeKind.CIRCLE, startPx, endPx, Color(activeColorArgb))
-                                    EditorTool.SHAPE_ARROW -> drawLiveShape(ShapeKind.ARROW, startPx, endPx, Color(activeColorArgb))
-                                    else -> drawRect(
-                                        color = Color(0x55FACC15),
-                                        topLeft = Offset(min(startPx.x, endPx.x), min(startPx.y, endPx.y)),
-                                        size = Size(kotlin.math.abs(endPx.x - startPx.x), kotlin.math.abs(endPx.y - startPx.y))
-                                    )
-                                }
-                            }
-                        }
-
-                        // Draggable Movable Objects (Text, Images, Signatures, Sticky Notes)
-                        pageElements.forEach { el ->
+                    val pageElements = remember(elements, currentPage) {
+                        elements.filter { it.pageIndex == currentPage }
+                    }
+                    PdfEditorCanvas(
+                        pageBitmap = bmp,
+                        currentPage = currentPage,
+                        pageWidthPt = textLayerReport?.pageWidthPt ?: 612f,
+                        pageHeightPt = textLayerReport?.pageHeightPt ?: 792f,
+                        activeTool = activeTool,
+                        activeColorArgb = activeColorArgb,
+                        pageElements = pageElements,
+                        detectedTextBlocks = detectedTextBlocks,
+                        selectedElementId = selectedElementId,
+                        zoomScale = zoomScale,
+                        panOffset = panOffset,
+                        onViewportTransformChange = { nextZoom, nextPan ->
+                            zoomScale = nextZoom
+                            panOffset = nextPan
+                        },
+                        onViewportGeometryChanged = { vp, pw, ph ->
+                            viewportSize = vp
+                            fittedPageW = pw
+                            fittedPageH = ph
+                        },
+                        onSelectElement = { id -> selectedElementId = id },
+                        onBeginLiveMutation = ::snapshotForLiveDrag,
+                        onUpdateElementLive = { id, updater ->
+                            elements = elements.map { item -> if (item.id == id) updater(item) else item }
+                        },
+                        onAddElement = { newEl ->
+                            pushMutation(elements + newEl)
+                        },
+                        onDeleteElement = { id ->
+                            pushMutation(elements.filterNot { it.id == id })
+                            if (selectedElementId == id) selectedElementId = null
+                        },
+                        onEditExistingElement = { el ->
                             when (el) {
-                                is TextElement -> {
-                                    val isSelected = el.id == selectedElementId
-                                    val xPx = (el.xNorm * canvasSize.width).roundToInt()
-                                    val yPx = (el.yNorm * canvasSize.height).roundToInt()
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset(xPx, yPx) }
-                                            .rotate(el.rotationDeg)
-                                            .background(if (el.coverBackgroundWhite) Color.White else Color.Transparent)
-                                            .border(
-                                                width = if (isSelected) 1.5.dp else 0.dp,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                                shape = RoundedCornerShape(4.dp)
-                                            )
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            .pointerInput(el.id, canvasSize) {
-                                                detectDragGestures(
-                                                    onDragStart = { selectedElementId = el.id },
-                                                    onDrag = { change, drag ->
-                                                        change.consume()
-                                                        val dx = drag.x / canvasSize.width.coerceAtLeast(1)
-                                                        val dy = drag.y / canvasSize.height.coerceAtLeast(1)
-                                                        elements = elements.map { item ->
-                                                            if (item.id == el.id && item is TextElement) {
-                                                                item.copy(
-                                                                    xNorm = (item.xNorm + dx).coerceIn(0f, 0.92f),
-                                                                    yNorm = (item.yNorm + dy).coerceIn(0f, 0.94f)
-                                                                )
-                                                            } else item
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                            .clickable { selectedElementId = el.id }
-                                    ) {
-                                        Text(
-                                            text = el.text,
-                                            color = Color(el.colorArgb),
-                                            fontSize = (el.fontSizePt * 0.9f).sp
-                                        )
-                                    }
-                                }
-                                is ImageElement -> {
-                                    val isSelected = el.id == selectedElementId
-                                    val imgBmp = remember(el.imagePath) { BitmapFactory.decodeFile(el.imagePath) }
-                                    val xPx = (el.xNorm * canvasSize.width).roundToInt()
-                                    val yPx = (el.yNorm * canvasSize.height).roundToInt()
-                                    val wDp = with(density) { (el.widthNorm * canvasSize.width).toDp() }
-                                    val hDp = with(density) { (el.heightNorm * canvasSize.height).toDp() }
-                                    if (imgBmp != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .offset { IntOffset(xPx, yPx) }
-                                                .size(wDp.coerceAtLeast(36.dp), hDp.coerceAtLeast(24.dp))
-                                                .rotate(el.rotationDeg)
-                                                .border(
-                                                    width = if (isSelected) 2.dp else 0.dp,
-                                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                                    shape = RoundedCornerShape(4.dp)
-                                                )
-                                                .pointerInput(el.id, canvasSize) {
-                                                    detectDragGestures(
-                                                        onDragStart = { selectedElementId = el.id },
-                                                        onDrag = { change, drag ->
-                                                            change.consume()
-                                                            val dx = drag.x / canvasSize.width.coerceAtLeast(1)
-                                                            val dy = drag.y / canvasSize.height.coerceAtLeast(1)
-                                                            elements = elements.map { item ->
-                                                                if (item.id == el.id && item is ImageElement) {
-                                                                    item.copy(
-                                                                        xNorm = (item.xNorm + dx).coerceIn(0f, 0.9f),
-                                                                        yNorm = (item.yNorm + dy).coerceIn(0f, 0.9f)
-                                                                    )
-                                                                } else item
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                                .clickable { selectedElementId = el.id }
-                                        ) {
-                                            Image(
-                                                bitmap = imgBmp.asImageBitmap(),
-                                                contentDescription = if (el.isSignature) "Signature" else "Embedded image",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.FillBounds
-                                            )
-                                        }
-                                    }
-                                }
+                                is TextElement -> textModalState = TextEditorModalState.EditPlacedText(el)
                                 is StickyNoteElement -> {
-                                    val isSelected = el.id == selectedElementId
-                                    val xPx = (el.xNorm * canvasSize.width).roundToInt()
-                                    val yPx = (el.yNorm * canvasSize.height).roundToInt()
-                                    Surface(
-                                        modifier = Modifier
-                                            .offset { IntOffset(xPx, yPx) }
-                                            .width(120.dp)
-                                            .pointerInput(el.id, canvasSize) {
-                                                detectDragGestures(
-                                                    onDragStart = { selectedElementId = el.id },
-                                                    onDrag = { change, drag ->
-                                                        change.consume()
-                                                        val dx = drag.x / canvasSize.width.coerceAtLeast(1)
-                                                        val dy = drag.y / canvasSize.height.coerceAtLeast(1)
-                                                        elements = elements.map { item ->
-                                                            if (item.id == el.id && item is StickyNoteElement) {
-                                                                item.copy(
-                                                                    xNorm = (item.xNorm + dx).coerceIn(0f, 0.85f),
-                                                                    yNorm = (item.yNorm + dy).coerceIn(0f, 0.88f)
-                                                                )
-                                                            } else item
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                            .clickable { selectedElementId = el.id },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFFFEF3C7),
-                                        border = BorderStroke(if (isSelected) 2.dp else 1.dp, Color(0xFFD97706))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(6.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.StickyNote2,
-                                                contentDescription = "Note",
-                                                tint = Color(0xFFD97706),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = el.comment,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFF0F172A),
-                                                maxLines = 2
-                                            )
-                                        }
-                                    }
+                                    editingStickyNote = el
+                                    showNoteDialog = true
                                 }
                                 else -> Unit
                             }
-                        }
-                    }
+                        },
+                        onTapAddText = { norm ->
+                            textModalState = TextEditorModalState.AddNew(norm)
+                        },
+                        onTapStickyNote = { norm ->
+                            editingStickyNote = null
+                            pendingNoteNorm = norm
+                            showNoteDialog = true
+                        },
+                        onTapDetectedTextBlock = { block ->
+                            textModalState = TextEditorModalState.EditDetectedBlock(block)
+                        },
+                        onTapManualReplaceText = { norm ->
+                            textModalState = TextEditorModalState.ManualReplace(norm)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-                if (isSaving) {
+
+                if (isSaving || isExtractingTextBlocks) {
                     CircularProgressIndicator()
                 }
             }
         }
     }
 
-    if (showTextDialog) {
-        var textInput by remember { mutableStateOf("") }
-        var sizeInput by remember { mutableFloatStateOf(activeFontSize) }
-        AlertDialog(
-            onDismissRequest = { showTextDialog = false },
-            title = { Text(if (textDialogIsReplace) "Replace / Cover Text" else "Add Text to PDF") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (textDialogIsReplace) {
-                        Text(
-                            text = if (textLayerReport?.hasExtractableText == true) {
-                                "Detected page text: \"${textLayerReport?.sampleSnippet?.take(80)}…\". Replacement covers the selected region cleanly."
-                            } else {
-                                "This page is a flattened/scanned image. An opaque white mask will cover the target area before placing your replacement text."
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    OutlinedTextField(
-                        value = textInput,
-                        onValueChange = { textInput = it },
-                        label = { Text("Text content") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("editor_text_input")
+    // Unified Styled Text Editor Dialog (Add Text / In-Place Edit PDF Text / Edit Existing Text)
+    when (val modal = textModalState) {
+        is TextEditorModalState.EditDetectedBlock -> {
+            val block = modal.block
+            PdfTextStyleEditorDialog(
+                title = "Edit PDF Text In-Place",
+                subtitle = "Matched ${block.fontFamily.label}" +
+                    (if (block.isBold) " • Bold" else "") +
+                    (if (block.isItalic) " • Italic" else "") +
+                    " • ${String.format(Locale.US, "%.1f", block.fontSizePt)} pt",
+                initialText = block.text,
+                initialFontSizePt = block.fontSizePt,
+                initialColorArgb = block.textColorArgb,
+                initialFontFamily = block.fontFamily,
+                initialBold = block.isBold,
+                initialItalic = block.isItalic,
+                backgroundPatchColorArgb = block.backgroundColorArgb,
+                confirmLabel = "Apply Edit",
+                onDismiss = { textModalState = null },
+                onConfirm = { newText, fontPt, color, family, bold, italic ->
+                    val el = TextElement(
+                        pageIndex = currentPage,
+                        xNorm = block.leftNorm,
+                        yNorm = block.topNorm,
+                        text = newText,
+                        fontSizePt = fontPt,
+                        colorArgb = color,
+                        coverBackgroundWhite = true,
+                        coverWidthNorm = block.widthNorm,
+                        coverHeightNorm = block.heightNorm,
+                        fontFamily = family,
+                        isBold = bold,
+                        isItalic = italic,
+                        backgroundPatchColorArgb = block.backgroundColorArgb,
+                        originalBlockId = block.id
                     )
-                    Text("Font Size: ${sizeInput.toInt()} pt", style = MaterialTheme.typography.labelMedium)
-                    Slider(value = sizeInput, onValueChange = { sizeInput = it }, valueRange = 8f..42f)
+                    pushMutation(elements + el)
+                    selectedElementId = el.id
+                    textModalState = null
+                    statusBanner = "Text updated in-place — switch to Move to reposition or tap another block"
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = textInput.isNotBlank(),
-                    onClick = {
-                        activeFontSize = sizeInput
-                        val el = TextElement(
-                            pageIndex = currentPage,
-                            xNorm = pendingTapNorm.first,
-                            yNorm = pendingTapNorm.second,
-                            text = textInput,
-                            fontSizePt = sizeInput,
-                            colorArgb = activeColorArgb,
-                            coverBackgroundWhite = textDialogIsReplace
-                        )
-                        pushMutation(elements + el)
-                        selectedElementId = el.id
-                        activeTool = EditorTool.SELECT
-                        showTextDialog = false
-                    },
-                    modifier = Modifier.testTag("editor_text_confirm")
-                ) { Text("Place Text") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTextDialog = false }) { Text("Cancel") }
-            }
-        )
+            )
+        }
+        is TextEditorModalState.EditPlacedText -> {
+            val existing = modal.element
+            PdfTextStyleEditorDialog(
+                title = if (existing.coverBackgroundWhite) "Edit Replaced Text" else "Edit Text",
+                subtitle = null,
+                initialText = existing.text,
+                initialFontSizePt = existing.fontSizePt,
+                initialColorArgb = existing.colorArgb,
+                initialFontFamily = existing.fontFamily,
+                initialBold = existing.isBold,
+                initialItalic = existing.isItalic,
+                backgroundPatchColorArgb = if (existing.coverBackgroundWhite) existing.backgroundPatchColorArgb else null,
+                confirmLabel = "Update Text",
+                onDismiss = { textModalState = null },
+                onConfirm = { newText, fontPt, color, family, bold, italic ->
+                    pushMutation(elements.map { item ->
+                        if (item.id == existing.id && item is TextElement) {
+                            item.copy(
+                                text = newText,
+                                fontSizePt = fontPt,
+                                colorArgb = color,
+                                fontFamily = family,
+                                isBold = bold,
+                                isItalic = italic
+                            )
+                        } else item
+                    })
+                    textModalState = null
+                }
+            )
+        }
+        is TextEditorModalState.AddNew -> {
+            PdfTextStyleEditorDialog(
+                title = "Add Text to PDF",
+                subtitle = null,
+                initialText = "",
+                initialFontSizePt = activeFontSize,
+                initialColorArgb = activeColorArgb,
+                initialFontFamily = PdfFontStyleFamily.SANS_SERIF,
+                initialBold = false,
+                initialItalic = false,
+                backgroundPatchColorArgb = null,
+                confirmLabel = "Place Text",
+                onDismiss = { textModalState = null },
+                onConfirm = { newText, fontPt, color, family, bold, italic ->
+                    activeFontSize = fontPt
+                    val el = TextElement(
+                        pageIndex = currentPage,
+                        xNorm = modal.normPos.first,
+                        yNorm = modal.normPos.second,
+                        text = newText,
+                        fontSizePt = fontPt,
+                        colorArgb = color,
+                        coverBackgroundWhite = false,
+                        fontFamily = family,
+                        isBold = bold,
+                        isItalic = italic
+                    )
+                    pushMutation(elements + el)
+                    selectedElementId = el.id
+                    activeTool = EditorTool.SELECT
+                    textModalState = null
+                }
+            )
+        }
+        is TextEditorModalState.ManualReplace -> {
+            PdfTextStyleEditorDialog(
+                title = "Replace / Cover Text",
+                subtitle = "Places a clean white background patch over the target area with your replacement text.",
+                initialText = "",
+                initialFontSizePt = activeFontSize,
+                initialColorArgb = activeColorArgb,
+                initialFontFamily = PdfFontStyleFamily.SANS_SERIF,
+                initialBold = false,
+                initialItalic = false,
+                backgroundPatchColorArgb = 0xFFFFFFFF.toInt(),
+                confirmLabel = "Place Replacement",
+                onDismiss = { textModalState = null },
+                onConfirm = { newText, fontPt, color, family, bold, italic ->
+                    activeFontSize = fontPt
+                    val el = TextElement(
+                        pageIndex = currentPage,
+                        xNorm = modal.normPos.first,
+                        yNorm = modal.normPos.second,
+                        text = newText,
+                        fontSizePt = fontPt,
+                        colorArgb = color,
+                        coverBackgroundWhite = true,
+                        coverWidthNorm = 0.34f,
+                        coverHeightNorm = 0.045f,
+                        fontFamily = family,
+                        isBold = bold,
+                        isItalic = italic,
+                        backgroundPatchColorArgb = 0xFFFFFFFF.toInt()
+                    )
+                    pushMutation(elements + el)
+                    selectedElementId = el.id
+                    activeTool = EditorTool.SELECT
+                    textModalState = null
+                }
+            )
+        }
+        null -> Unit
     }
 
+    // Sticky Note Dialog (Add or Edit)
     if (showNoteDialog) {
-        var noteTitle by remember { mutableStateOf("Comment") }
-        var noteBody by remember { mutableStateOf("") }
+        val existingNote = editingStickyNote
+        var noteTitle by remember(existingNote) { mutableStateOf(existingNote?.author ?: "Comment") }
+        var noteBody by remember(existingNote) { mutableStateOf(existingNote?.comment ?: "") }
         AlertDialog(
-            onDismissRequest = { showNoteDialog = false },
-            title = { Text("Add Sticky Note / Comment") },
+            onDismissRequest = { showNoteDialog = false; editingStickyNote = null },
+            title = { Text(if (existingNote != null) "Edit Sticky Note" else "Add Sticky Note / Comment") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -981,48 +791,71 @@ fun PdfEditorScreen(
                 Button(
                     enabled = noteBody.isNotBlank(),
                     onClick = {
-                        val el = StickyNoteElement(
-                            pageIndex = currentPage,
-                            xNorm = pendingTapNorm.first,
-                            yNorm = pendingTapNorm.second,
-                            author = noteTitle.ifBlank { "Note" },
-                            comment = noteBody
-                        )
-                        pushMutation(elements + el)
-                        selectedElementId = el.id
-                        activeTool = EditorTool.SELECT
+                        if (existingNote != null) {
+                            pushMutation(elements.map { item ->
+                                if (item.id == existingNote.id && item is StickyNoteElement) {
+                                    item.copy(author = noteTitle.ifBlank { "Note" }, comment = noteBody)
+                                } else item
+                            })
+                        } else {
+                            val el = StickyNoteElement(
+                                pageIndex = currentPage,
+                                xNorm = pendingNoteNorm.first,
+                                yNorm = pendingNoteNorm.second,
+                                author = noteTitle.ifBlank { "Note" },
+                                comment = noteBody
+                            )
+                            pushMutation(elements + el)
+                            selectedElementId = el.id
+                            activeTool = EditorTool.SELECT
+                        }
+                        editingStickyNote = null
                         showNoteDialog = false
                     }
-                ) { Text("Add Note") }
+                ) { Text(if (existingNote != null) "Save Note" else "Add Note") }
             },
             dismissButton = {
-                TextButton(onClick = { showNoteDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showNoteDialog = false; editingStickyNote = null }) { Text("Cancel") }
             }
         )
     }
 
-    if (showSignatureDialog) {
-        SignatureStudioDialog(
+    // Upgraded Sign Bottom Sheet (Draw Signature + Upload Signature with Auto White Background Removal)
+    if (showSignatureSheet) {
+        SignatureStudioSheet(
             container = container,
             onDismiss = {
-                showSignatureDialog = false
+                showSignatureSheet = false
                 activeTool = EditorTool.SELECT
             },
             onSignatureSelected = { sigFile ->
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(sigFile.absolutePath, boundsOpts)
+                val sigAspect = if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                    boundsOpts.outHeight.toFloat() / boundsOpts.outWidth.toFloat()
+                } else {
+                    0.42f
+                }
+                val pageAspect = (pageBitmap?.width?.toFloat() ?: 612f) /
+                    (pageBitmap?.height?.coerceAtLeast(1)?.toFloat() ?: 792f)
+                val wNorm = 0.34f
+                val hNorm = (wNorm * sigAspect * pageAspect).coerceIn(0.06f, 0.34f)
+                val (cx, cy) = visibleViewportCenterNorm()
+
                 val sigEl = ImageElement(
                     pageIndex = currentPage,
-                    xNorm = 0.52f,
-                    yNorm = 0.72f,
-                    widthNorm = 0.34f,
-                    heightNorm = 0.14f,
+                    xNorm = (cx - wNorm / 2f).coerceIn(0.02f, 1f - wNorm),
+                    yNorm = (cy - hNorm / 2f).coerceIn(0.02f, 1f - hNorm),
+                    widthNorm = wNorm,
+                    heightNorm = hNorm,
                     imagePath = sigFile.absolutePath,
                     isSignature = true
                 )
                 pushMutation(elements + sigEl)
                 selectedElementId = sigEl.id
-                showSignatureDialog = false
+                showSignatureSheet = false
                 activeTool = EditorTool.SELECT
-                statusBanner = "Electronic signature placed — drag to move, use +/-/rotate to adjust"
+                statusBanner = "Signature placed — drag onto the signature line and resize with corner handles"
             }
         )
     }
@@ -1076,38 +909,5 @@ fun PdfEditorScreen(
                 }
             }
         )
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiveShape(
-    kind: ShapeKind,
-    start: Offset,
-    end: Offset,
-    color: Color
-) {
-    val stroke = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val left = min(start.x, end.x)
-    val top = min(start.y, end.y)
-    val w = kotlin.math.abs(end.x - start.x)
-    val h = kotlin.math.abs(end.y - start.y)
-
-    when (kind) {
-        ShapeKind.RECTANGLE -> drawRect(color, topLeft = Offset(left, top), size = Size(w, h), style = stroke)
-        ShapeKind.CIRCLE -> drawOval(color, topLeft = Offset(left, top), size = Size(w, h), style = stroke)
-        ShapeKind.ARROW -> {
-            drawLine(color, start, end, strokeWidth = 4.5f, cap = StrokeCap.Round)
-            val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
-            val headLen = 28.0
-            val p1 = Offset(
-                (end.x - headLen * cos(angle - PI / 6.0)).toFloat(),
-                (end.y - headLen * sin(angle - PI / 6.0)).toFloat()
-            )
-            val p2 = Offset(
-                (end.x - headLen * cos(angle + PI / 6.0)).toFloat(),
-                (end.y - headLen * sin(angle + PI / 6.0)).toFloat()
-            )
-            drawLine(color, end, p1, strokeWidth = 4.5f, cap = StrokeCap.Round)
-            drawLine(color, end, p2, strokeWidth = 4.5f, cap = StrokeCap.Round)
-        }
     }
 }

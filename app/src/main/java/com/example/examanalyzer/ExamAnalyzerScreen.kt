@@ -1,13 +1,11 @@
 package com.example.examanalyzer
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,23 +21,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,7 +44,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,11 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,20 +73,12 @@ import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.rememberSingleImagePicker
 import com.example.core.ui.takePersistableReadPermissionSafe
-import com.example.ui.theme.AmberGold
-import com.example.ui.theme.CrimsonRed
-import com.example.ui.theme.DeepNavy900
-import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.ExamLavender100
 import com.example.ui.theme.ExamLavender200
 import com.example.ui.theme.ExamLavender400
 import com.example.ui.theme.ExamLavender50
 import com.example.ui.theme.ExamPurple600
-import com.example.ui.theme.ExamPurple700
 import com.example.ui.theme.ExamPurpleDarkSurface
 import com.example.ui.theme.PureWhite
-import java.io.File
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,14 +98,15 @@ fun ExamAnalyzerScreen(
 
     var showPasteSheetDialog by remember { mutableStateOf(false) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
+    var showEditDetailsDialog by remember { mutableStateOf(false) }
     var editingQuestion by remember { mutableStateOf<ExamQuestionItem?>(null) }
     var showAddQuestionDialog by remember { mutableStateOf(false) }
 
     var customPosInput by remember(state.markingScheme.positiveMarks) {
-        mutableStateOf(state.markingScheme.positiveMarks.toString())
+        mutableStateOf(formatMarksCompact(state.markingScheme.positiveMarks))
     }
     var customNegInput by remember(state.markingScheme.negativeMarks) {
-        mutableStateOf(state.markingScheme.negativeMarks.toString())
+        mutableStateOf(formatMarksCompact(state.markingScheme.negativeMarks))
     }
 
     // SAF Picker for Response Sheet (PDF / HTML / TXT)
@@ -166,10 +147,31 @@ fun ExamAnalyzerScreen(
     val filteredQuestions = remember(state.questions, state.activeFilter) {
         when (state.activeFilter) {
             QuestionFilter.ALL -> state.questions
-            QuestionFilter.CORRECT -> state.questions.filter { it.outcome == QuestionOutcome.CORRECT }
             QuestionFilter.WRONG -> state.questions.filter { it.outcome == QuestionOutcome.WRONG }
-            QuestionFilter.UNATTEMPTED -> state.questions.filter { it.outcome == QuestionOutcome.UNATTEMPTED }
-            QuestionFilter.KEY_MISSING -> state.questions.filter { it.outcome == QuestionOutcome.KEY_MISSING }
+            QuestionFilter.CORRECT -> state.questions.filter { it.outcome == QuestionOutcome.CORRECT }
+            QuestionFilter.UNATTEMPTED -> state.questions.filter {
+                it.outcome == QuestionOutcome.UNATTEMPTED || it.outcome == QuestionOutcome.KEY_MISSING
+            }
+            QuestionFilter.BONUS -> state.questions.filter { it.outcome == QuestionOutcome.BONUS }
+        }
+    }
+
+    val filterCounts = remember(state.questions) {
+        mapOf(
+            QuestionFilter.ALL to state.questions.size,
+            QuestionFilter.WRONG to state.questions.count { it.outcome == QuestionOutcome.WRONG },
+            QuestionFilter.CORRECT to state.questions.count { it.outcome == QuestionOutcome.CORRECT },
+            QuestionFilter.UNATTEMPTED to state.questions.count {
+                it.outcome == QuestionOutcome.UNATTEMPTED || it.outcome == QuestionOutcome.KEY_MISSING
+            },
+            QuestionFilter.BONUS to state.questions.count { it.outcome == QuestionOutcome.BONUS }
+        )
+    }
+
+    fun shareScorecard(asPng: Boolean) {
+        vm.exportScorecardForShare(asPng) { file, mime ->
+            val shareIntent = container.fileManager.createShareIntent(file, mime)
+            context.startActivity(Intent.createChooser(shareIntent, "Share Exam Scorecard"))
         }
     }
 
@@ -263,275 +265,98 @@ fun ExamAnalyzerScreen(
                 }
             }
 
-            // 1. Upload Response Sheet Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = lavenderBg),
-                    border = BorderStroke(1.dp, lavenderBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ExamPurple600.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.FactCheck, contentDescription = null, tint = purpleAccent)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("1. Load Exam Response Sheet", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    state.sourceFileName?.let { "Loaded: $it" }
-                                        ?: "Supports CBT PDF, HTML, TXT, or Photo (Offline OCR)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+            val activeScorecard = state.scorecard
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = {
-                                    sheetFileLauncher.launch(arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "*/*"))
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = ExamPurple600, contentColor = PureWhite),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_upload_sheet_btn")
-                            ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Upload File")
-                            }
-                            OutlinedButton(
-                                onClick = launchSheetPhotoPicker,
-                                border = BorderStroke(1.dp, purpleAccent.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_upload_photo_btn")
-                            ) {
-                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = purpleAccent, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Photo OCR", color = purpleAccent)
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
-                                onClick = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_pick_local_btn")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Local PDF")
-                            }
-                            OutlinedButton(
-                                onClick = { showPasteSheetDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_paste_sheet_btn")
-                            ) {
-                                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Paste Text")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Optional Official Answer Key Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.Key, contentDescription = null, tint = purpleAccent, modifier = Modifier.size(20.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("2. Official Answer Key (Optional)", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    state.answerKeySourceName?.let { "Applied Key: $it" }
-                                        ?: "Upload or paste if your sheet doesn't include correct answers.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { keyFileLauncher.launch(arrayOf("application/pdf", "text/plain", "text/csv", "*/*")) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_upload_key_btn")
-                            ) { Text("Upload Key File") }
-                            OutlinedButton(
-                                onClick = { showPasteKeyDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exam_paste_key_btn")
-                            ) { Text("Paste Key") }
-                        }
-                    }
-                }
-            }
-
-            // 3. Marking Scheme Configuration
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("3. Marking Scheme", style = MaterialTheme.typography.titleMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(MarkingPreset.entries) { preset ->
-                                FilterChip(
-                                    selected = state.markingScheme.preset == preset,
-                                    onClick = { vm.selectMarkingPreset(preset) },
-                                    label = { Text(preset.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ExamPurple600.copy(alpha = 0.16f),
-                                        selectedLabelColor = purpleAccent
-                                    ),
-                                    modifier = Modifier.testTag("exam_preset_${preset.name.lowercase()}")
-                                )
-                            }
-                        }
-                        if (state.markingScheme.preset == MarkingPreset.CUSTOM) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = customPosInput,
-                                    onValueChange = { txt ->
-                                        customPosInput = txt
-                                        txt.toDoubleOrNull()?.let { pos ->
-                                            vm.updateCustomMarks(pos, customNegInput.toDoubleOrNull() ?: 0.0)
-                                        }
-                                    },
-                                    label = { Text("+ Correct") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = customNegInput,
-                                    onValueChange = { txt ->
-                                        customNegInput = txt
-                                        txt.toDoubleOrNull()?.let { neg ->
-                                            vm.updateCustomMarks(customPosInput.toDoubleOrNull() ?: 1.0, neg)
-                                        }
-                                    },
-                                    label = { Text("- Wrong") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. Executive Estimated Scorecard Section
-            state.scorecard?.let { card ->
+            if (activeScorecard != null) {
+                // 1. Official Candidate & Exam Details Card RIGHT AT THE VERY TOP of the Scorecard
                 item {
-                    ScorecardSummaryHero(
-                        scorecard = card,
-                        onExportPdf = vm::exportScorecardToPdf
+                    CandidateExamDetailsCard(
+                        details = activeScorecard.candidateDetails,
+                        fallbackExamTitle = activeScorecard.examTitle,
+                        onEditClick = { showEditDetailsDialog = true }
                     )
                 }
 
-                // Section-wise Breakdown
-                if (card.sections.isNotEmpty()) {
+                // 2. Hero Score Summary Card (Total / Max, %, Accuracy, 4 Pills, Save/Share PDF & PNG)
+                item {
+                    ScorecardSummaryHeroCard(
+                        scorecard = activeScorecard,
+                        onSavePdf = vm::exportScorecardToPdf,
+                        onSavePng = vm::exportScorecardToPng,
+                        onSharePdf = { shareScorecard(asPng = false) },
+                        onSharePng = { shareScorecard(asPng = true) }
+                    )
+                }
+
+                // 3. Section-Wise Performance Table
+                if (activeScorecard.sections.isNotEmpty()) {
                     item {
-                        Text("Section-Wise Breakdown", style = MaterialTheme.typography.titleLarge)
-                    }
-                    items(card.sections, key = { it.sectionName }) { sec ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(sec.sectionName, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        String.format(Locale.US, "%.2f / %.2f", sec.netScore, sec.maxScore),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = purpleAccent
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = {
-                                        if (sec.maxScore > 0) (sec.netScore / sec.maxScore).toFloat().coerceIn(0f, 1f) else 0f
-                                    },
-                                    color = ExamPurple600,
-                                    trackColor = ExamLavender100,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(CircleShape)
-                                )
-                                Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "Attempted %d/%d • Correct %d • Wrong %d • Skipped %d • Accuracy %.1f%%",
-                                        sec.attempted, sec.totalQuestions, sec.correct, sec.wrong, sec.unattempted, sec.accuracyPercent
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        SectionPerformanceTableCard(scorecard = activeScorecard)
                     }
                 }
 
-                // 5. Question-by-Question Audit & Verification
+                // 4. Marking Scheme Presets (live recalculation)
+                item {
+                    MarkingSchemeCard(
+                        markingScheme = state.markingScheme,
+                        purpleAccent = purpleAccent,
+                        customPosInput = customPosInput,
+                        customNegInput = customNegInput,
+                        onSelectPreset = vm::selectMarkingPreset,
+                        onCustomPosChange = { txt ->
+                            customPosInput = txt
+                            txt.toDoubleOrNull()?.let { pos ->
+                                vm.updateCustomMarks(pos, customNegInput.toDoubleOrNull() ?: 0.0)
+                            }
+                        },
+                        onCustomNegChange = { txt ->
+                            customNegInput = txt
+                            txt.toDoubleOrNull()?.let { neg ->
+                                vm.updateCustomMarks(customPosInput.toDoubleOrNull() ?: 1.0, neg)
+                            }
+                        }
+                    )
+                }
+
+                // 5. Source & Official Answer Key Controls (always accessible to apply a key or load a new sheet)
+                item {
+                    ResponseSheetUploadCard(
+                        sourceFileName = state.sourceFileName,
+                        purpleAccent = purpleAccent,
+                        lavenderBg = lavenderBg,
+                        lavenderBorder = lavenderBorder,
+                        title = "Load Another Response Sheet",
+                        onUploadFile = {
+                            sheetFileLauncher.launch(arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "*/*"))
+                        },
+                        onPhotoOcr = launchSheetPhotoPicker,
+                        onLocalPdf = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
+                        onPasteText = { showPasteSheetDialog = true }
+                    )
+                }
+                item {
+                    OfficialAnswerKeyCard(
+                        answerKeySourceName = state.answerKeySourceName,
+                        purpleAccent = purpleAccent,
+                        title = "Official Answer Key (Optional)",
+                        onUploadKey = {
+                            keyFileLauncher.launch(arrayOf("application/pdf", "text/plain", "text/csv", "*/*"))
+                        },
+                        onPasteKey = { showPasteKeyDialog = true }
+                    )
+                }
+
+                // 6. Question-Wise Audit List
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Answer Audit (${state.questions.size})", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Question-Wise Audit (${state.questions.size})",
+                            style = MaterialTheme.typography.titleLarge
+                        )
                         TextButton(
                             onClick = { showAddQuestionDialog = true },
                             modifier = Modifier.testTag("exam_add_question_btn")
@@ -544,50 +369,109 @@ fun ExamAnalyzerScreen(
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(QuestionFilter.entries) { filter ->
+                            val count = filterCounts[filter] ?: 0
                             FilterChip(
                                 selected = state.activeFilter == filter,
                                 onClick = { vm.setFilter(filter) },
-                                label = { Text(filter.label) }
+                                label = { Text("${filter.label} ($count)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ExamPurple600.copy(alpha = 0.16f),
+                                    selectedLabelColor = purpleAccent
+                                ),
+                                modifier = Modifier.testTag("exam_filter_${filter.name.lowercase()}")
                             )
                         }
                     }
                 }
 
                 items(filteredQuestions, key = { it.number }) { item ->
-                    QuestionAuditRow(
+                    QuestionAuditCard(
                         item = item,
+                        scheme = state.markingScheme,
                         onEdit = { editingQuestion = item }
                     )
                 }
-            } ?: item {
-                // Helpful Offline Quick-Start Guide when empty
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            } else {
+                // Empty / Setup State
+                item {
+                    ResponseSheetUploadCard(
+                        sourceFileName = state.sourceFileName,
+                        purpleAccent = purpleAccent,
+                        lavenderBg = lavenderBg,
+                        lavenderBorder = lavenderBorder,
+                        title = "1. Load Exam Response Sheet",
+                        onUploadFile = {
+                            sheetFileLauncher.launch(arrayOf("application/pdf", "text/html", "text/plain", "text/csv", "*/*"))
+                        },
+                        onPhotoOcr = launchSheetPhotoPicker,
+                        onLocalPdf = { sheetFileLauncher.launch(arrayOf("application/pdf")) },
+                        onPasteText = { showPasteSheetDialog = true }
+                    )
+                }
+
+                item {
+                    OfficialAnswerKeyCard(
+                        answerKeySourceName = state.answerKeySourceName,
+                        purpleAccent = purpleAccent,
+                        title = "2. Official Answer Key (Optional)",
+                        onUploadKey = {
+                            keyFileLauncher.launch(arrayOf("application/pdf", "text/plain", "text/csv", "*/*"))
+                        },
+                        onPasteKey = { showPasteKeyDialog = true }
+                    )
+                }
+
+                item {
+                    MarkingSchemeCard(
+                        markingScheme = state.markingScheme,
+                        purpleAccent = purpleAccent,
+                        customPosInput = customPosInput,
+                        customNegInput = customNegInput,
+                        title = "3. Marking Scheme",
+                        onSelectPreset = vm::selectMarkingPreset,
+                        onCustomPosChange = { txt ->
+                            customPosInput = txt
+                            txt.toDoubleOrNull()?.let { pos ->
+                                vm.updateCustomMarks(pos, customNegInput.toDoubleOrNull() ?: 0.0)
+                            }
+                        },
+                        onCustomNegChange = { txt ->
+                            customNegInput = txt
+                            txt.toDoubleOrNull()?.let { neg ->
+                                vm.updateCustomMarks(customPosInput.toDoubleOrNull() ?: 1.0, neg)
+                            }
+                        }
+                    )
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                     ) {
-                        Text("How It Works (100% Offline)", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "• Upload any CBT response sheet (PDF, HTML, TXT) or a photo of an OMR/answer sheet.\n" +
-                                "• SF Editor parses Question IDs, Chosen Options, Official Keys, and Sections locally on your phone.\n" +
-                                "• Choose your exam marking scheme (SSC, JEE/NEET, RRB, UPSC, or Custom) to compute your Estimated Scorecard.\n" +
-                                "• Tap any parsed question to review or edit, and export your full scorecard as a PDF.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedButton(
-                            onClick = { showAddQuestionDialog = true },
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Or Enter Questions Manually")
+                            Text("How It Works (100% Offline)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "• Supports tabular CBT response sheets including BSEB STET, L&T EduTech, TCS iON, NTA UGC NET, RRB, SSC, JEE/NEET, UPSC & IBPS (PDF, HTML, TXT, or Photo OCR).\n" +
+                                    "• Automatically strips watermarks, stitches multi-page questions, extracts Candidate & Exam metadata, and detects multi-correct or Bonus/Dropped questions.\n" +
+                                    "• Generates an official Scorecard with Section-Wise Performance table and Question-Wise Audit, exportable as crisp A4 PDF or PNG.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = { showAddQuestionDialog = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Or Enter Questions Manually")
+                            }
                         }
                     }
                 }
@@ -595,6 +479,19 @@ fun ExamAnalyzerScreen(
 
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    // Edit Candidate & Exam Details Dialog
+    if (showEditDetailsDialog) {
+        EditCandidateDetailsDialog(
+            initial = state.candidateDetails,
+            fallbackExamTitle = state.examTitle,
+            onDismiss = { showEditDetailsDialog = false },
+            onSave = { updated ->
+                vm.updateCandidateDetails(updated)
+                showEditDetailsDialog = false
+            }
+        )
     }
 
     // Paste Response Sheet Text Dialog
@@ -610,7 +507,7 @@ fun ExamAnalyzerScreen(
                         value = titleText,
                         onValueChange = { titleText = it },
                         label = { Text("Exam Name (Optional)") },
-                        placeholder = { Text("e.g., SSC CGL Tier-1") },
+                        placeholder = { Text("e.g., BSEB STET - 2026") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -619,7 +516,7 @@ fun ExamAnalyzerScreen(
                         onValueChange = { pasted = it },
                         label = { Text("Response Sheet Content") },
                         placeholder = {
-                            Text("Example:\nSection: Reasoning\nQ.1 Chosen Option: 2 Correct Option: 2\nQ.2 Chosen Option: 1 Correct Option: 3\nQ.3 Status: Not Answered Correct Option: 4")
+                            Text("Example:\nCandidate Name: SHAMA PERWEEN\nRoll No.: 123456\nQuestion No. 1 (Hist_101)\nSelected Answer: Option 2\nCorrect Answer: Option 2")
                         },
                         minLines = 6,
                         maxLines = 12,
@@ -653,13 +550,13 @@ fun ExamAnalyzerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Enter Question Number (or Question ID) and Correct Option pairs:",
+                        "Enter Question Number (or Question Code) and Correct Option pairs (supports multi-correct or Drop/Bonus):",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = keyText,
                         onValueChange = { keyText = it },
-                        placeholder = { Text("1: A\n2: C\n3: B\n4: D") },
+                        placeholder = { Text("1: Option 2\n2: Option 3, Option 4\n3: Drop\n4: A") },
                         minLines = 5,
                         maxLines = 10,
                         modifier = Modifier
@@ -687,7 +584,9 @@ fun ExamAnalyzerScreen(
     if (qToEdit != null || showAddQuestionDialog) {
         val nextNum = qToEdit?.number ?: ((state.questions.maxOfOrNull { it.number } ?: 0) + 1)
         var numInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(nextNum.toString()) }
+        var codeInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(qToEdit?.questionId.orEmpty()) }
         var secInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(qToEdit?.section ?: "General") }
+        var previewInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(qToEdit?.questionPreview.orEmpty()) }
         var chosenInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(qToEdit?.chosenOption.orEmpty()) }
         var correctInput by remember(qToEdit, showAddQuestionDialog) { mutableStateOf(qToEdit?.correctOption.orEmpty()) }
 
@@ -696,13 +595,23 @@ fun ExamAnalyzerScreen(
             title = { Text(if (qToEdit != null) "Edit Question #${qToEdit.number}" else "Add Question Entry") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = numInput,
-                        onValueChange = { if (it.all(Char::isDigit)) numInput = it },
-                        label = { Text("Question Number") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = numInput,
+                            onValueChange = { if (it.all(Char::isDigit)) numInput = it },
+                            label = { Text("Q. No") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.75f)
+                        )
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it },
+                            label = { Text("Code (Optional)") },
+                            placeholder = { Text("e.g. Hist_101") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.25f)
+                        )
+                    }
                     OutlinedTextField(
                         value = secInput,
                         onValueChange = { secInput = it },
@@ -710,18 +619,27 @@ fun ExamAnalyzerScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = previewInput,
+                        onValueChange = { previewInput = it },
+                        label = { Text("Question Preview (Optional)") },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = chosenInput,
-                            onValueChange = { chosenInput = it.uppercase().take(6) },
-                            label = { Text("Chosen (blank=skip)") },
+                            onValueChange = { chosenInput = it.take(16) },
+                            label = { Text("Your Ans") },
+                            placeholder = { Text("Option 1 / A") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = correctInput,
-                            onValueChange = { correctInput = it.uppercase().take(6) },
+                            onValueChange = { correctInput = it.take(24) },
                             label = { Text("Correct Key") },
+                            placeholder = { Text("2 / 3,4 / Drop") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -735,10 +653,12 @@ fun ExamAnalyzerScreen(
                         vm.upsertQuestion(
                             ExamQuestionItem(
                                 number = n,
-                                questionId = qToEdit?.questionId.orEmpty(),
-                                section = secInput.ifBlank { "General" },
+                                questionId = codeInput.trim(),
+                                questionPreview = previewInput.trim(),
+                                section = secInput.trim().ifBlank { "General" },
                                 chosenOption = chosenInput.trim().ifEmpty { null },
-                                correctOption = correctInput.trim().ifEmpty { null }
+                                correctOption = correctInput.trim().ifEmpty { null },
+                                statusText = qToEdit?.statusText.orEmpty()
                             )
                         )
                         editingQuestion = null
@@ -764,189 +684,211 @@ fun ExamAnalyzerScreen(
 }
 
 @Composable
-private fun ScorecardSummaryHero(
-    scorecard: ExamScorecard,
-    onExportPdf: () -> Unit
+private fun ResponseSheetUploadCard(
+    sourceFileName: String?,
+    purpleAccent: androidx.compose.ui.graphics.Color,
+    lavenderBg: androidx.compose.ui.graphics.Color,
+    lavenderBorder: androidx.compose.ui.graphics.Color,
+    title: String,
+    onUploadFile: () -> Unit,
+    onPhotoOcr: () -> Unit,
+    onLocalPdf: () -> Unit,
+    onPasteText: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 4.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("exam_scorecard_hero")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(ExamPurple700, ExamPurple600)
-                    )
-                )
-                .padding(18.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "ESTIMATED SCORECARD",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ExamLavender200
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = scorecard.examTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = PureWhite,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.White.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "%.1f%%", scorecard.percentage),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = PureWhite,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Big Net Score display
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.2f", scorecard.netScore),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = PureWhite
-                    )
-                    Text(
-                        text = String.format(Locale.US, "/ %.2f marks", scorecard.maxPossibleScore),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ExamLavender200,
-                        modifier = Modifier.padding(bottom = 5.dp)
-                    )
-                }
-
-                // Metric Pills Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ScoreMetricPill("Correct", "${scorecard.correct}", EmeraldSuccess, Modifier.weight(1f))
-                    ScoreMetricPill("Wrong", "${scorecard.wrong}", CrimsonRed, Modifier.weight(1f))
-                    ScoreMetricPill("Skipped", "${scorecard.unattempted}", ExamLavender200, Modifier.weight(1f))
-                    ScoreMetricPill("Accuracy", String.format(Locale.US, "%.0f%%", scorecard.accuracyPercent), AmberGold, Modifier.weight(1f))
-                }
-
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "Positive: +%.2f  •  Negative Deduction: -%.2f  •  Attempted: %d / %d",
-                        scorecard.positiveTotal,
-                        scorecard.negativeDeduction,
-                        scorecard.attempted,
-                        scorecard.totalQuestions
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-
-                Button(
-                    onClick = onExportPdf,
-                    colors = ButtonDefaults.buttonColors(containerColor = PureWhite, contentColor = ExamPurple700),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("exam_export_scorecard_pdf_btn")
-                ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Save Estimated Scorecard as PDF", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScoreMetricPill(
-    label: String,
-    value: String,
-    dotColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White.copy(alpha = 0.14f)
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = lavenderBg),
+        border = BorderStroke(1.dp, lavenderBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(value, style = MaterialTheme.typography.titleMedium, color = PureWhite)
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                Text(label, style = MaterialTheme.typography.labelSmall, color = ExamLavender100, maxLines = 1)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ExamPurple600.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.FactCheck, contentDescription = null, tint = purpleAccent)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        sourceFileName?.let { "Loaded: $it" }
+                            ?: "Supports CBT PDF (STET, TCS iON, NTA), HTML, TXT, or Photo OCR",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onUploadFile,
+                    colors = ButtonDefaults.buttonColors(containerColor = ExamPurple600, contentColor = PureWhite),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_upload_sheet_btn")
+                ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Upload File")
+                }
+                OutlinedButton(
+                    onClick = onPhotoOcr,
+                    border = BorderStroke(1.dp, purpleAccent.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_upload_photo_btn")
+                ) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = purpleAccent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Photo OCR", color = purpleAccent)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onLocalPdf,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_pick_local_btn")
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Local PDF")
+                }
+                OutlinedButton(
+                    onClick = onPasteText,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_paste_sheet_btn")
+                ) {
+                    Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Paste Text")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun QuestionAuditRow(
-    item: ExamQuestionItem,
-    onEdit: () -> Unit
+private fun OfficialAnswerKeyCard(
+    answerKeySourceName: String?,
+    purpleAccent: androidx.compose.ui.graphics.Color,
+    title: String,
+    onUploadKey: () -> Unit,
+    onPasteKey: () -> Unit
 ) {
-    val (icon, tint, statusText) = when (item.outcome) {
-        QuestionOutcome.CORRECT -> Triple(Icons.Filled.CheckCircle, EmeraldSuccess, "Correct")
-        QuestionOutcome.WRONG -> Triple(Icons.Filled.Cancel, CrimsonRed, "Wrong")
-        QuestionOutcome.UNATTEMPTED -> Triple(Icons.Filled.RemoveCircleOutline, MaterialTheme.colorScheme.onSurfaceVariant, "Skipped")
-        QuestionOutcome.KEY_MISSING -> Triple(Icons.Filled.HelpOutline, AmberGold, "Needs Key")
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onEdit)
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(icon, contentDescription = statusText, tint = tint, modifier = Modifier.size(22.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Q.${item.number} • ${item.section}",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Chosen: ${item.chosenOption ?: "—"}   |   Official Key: ${item.correctOption ?: "—"}   •   $statusText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Key, contentDescription = null, tint = purpleAccent, modifier = Modifier.size(20.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        answerKeySourceName?.let { "Applied Key: $it" }
+                            ?: "Upload or paste if your sheet doesn't include correct answers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Edit, contentDescription = "Edit question", modifier = Modifier.size(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onUploadKey,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_upload_key_btn")
+                ) { Text("Upload Key File") }
+                OutlinedButton(
+                    onClick = onPasteKey,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("exam_paste_key_btn")
+                ) { Text("Paste Key") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkingSchemeCard(
+    markingScheme: MarkingScheme,
+    purpleAccent: androidx.compose.ui.graphics.Color,
+    customPosInput: String,
+    customNegInput: String,
+    title: String = "Marking Scheme",
+    onSelectPreset: (MarkingPreset) -> Unit,
+    onCustomPosChange: (String) -> Unit,
+    onCustomNegChange: (String) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(MarkingPreset.entries) { preset ->
+                    FilterChip(
+                        selected = markingScheme.preset == preset,
+                        onClick = { onSelectPreset(preset) },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ExamPurple600.copy(alpha = 0.16f),
+                            selectedLabelColor = purpleAccent
+                        ),
+                        modifier = Modifier.testTag("exam_preset_${preset.name.lowercase()}")
+                    )
+                }
+            }
+            if (markingScheme.preset == MarkingPreset.CUSTOM) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customPosInput,
+                        onValueChange = onCustomPosChange,
+                        label = { Text("+ Correct") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = customNegInput,
+                        onValueChange = onCustomNegChange,
+                        label = { Text("- Wrong") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
