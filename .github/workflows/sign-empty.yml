@@ -1,0 +1,29 @@
+name: Sign Xiaomi Empty APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Sign Empty APK with Release Keystore
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release.jks \
+            --ks-pass pass:123456 \
+            --ks-key-alias sfpdfkey \
+            --key-pass pass:123456 \
+            --out empty-signed.apk \
+            empty.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose empty-signed.apk
+
+      - name: Upload Signed Empty APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-signed-apk
+          path: empty-signed.apk
