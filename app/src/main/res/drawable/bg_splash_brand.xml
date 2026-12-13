@@ -8,6 +8,6 @@
     <item
         android:width="108dp"
         android:height="108dp"
-        android:drawable="@drawable/img_sf_logo_lavender_1796913723236"
+        android:drawable="@drawable/ic_sf_pdf_tools_logo"
         android:gravity="center" />
 </layer-list>
