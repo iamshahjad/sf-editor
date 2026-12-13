@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
+import com.example.core.storage.ExportOutputFormat
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.rememberSingleImagePicker
@@ -191,14 +192,14 @@ fun ExamAnalyzerScreen(
         }
     }
 
-    fun shareScorecard(asPng: Boolean) {
-        vm.exportScorecardForShare(asPng) { file, mime ->
+    fun shareScorecard(format: ExportOutputFormat) {
+        vm.exportScorecardForShare(format) { file, mime ->
             val shareIntent = container.fileManager.createShareIntent(file, mime)
             val launched = runCatching {
-                context.startActivity(Intent.createChooser(shareIntent, "Share Exam Scorecard"))
+                context.startActivity(Intent.createChooser(shareIntent, "Share Exam Scorecard (${format.shortLabel})"))
             }.isSuccess
             if (!launched) {
-                if (asPng) vm.exportScorecardToPng() else vm.exportScorecardToPdf()
+                vm.exportScorecardToDevice(format)
                 copyScorecardSummary("Share app unavailable — saved scorecard & copied summary to clipboard!")
             }
         }
@@ -520,22 +521,19 @@ fun ExamAnalyzerScreen(
     if (showDownloadDialog) {
         ScorecardDownloadFormatDialog(
             onDismiss = { showDownloadDialog = false },
-            onDownloadPdfToDevice = {
-                downloadPdfLauncher.launch(vm.suggestedExportFileName("pdf"))
-            },
-            onDownloadPngToDevice = {
-                downloadPngLauncher.launch(vm.suggestedExportFileName("png"))
-            },
-            onQuickSavePdfInApp = vm::exportScorecardToPdf
+            onSavePdfToDevice = { vm.exportScorecardToDevice(ExportOutputFormat.PDF) },
+            onSavePngToDevice = { vm.exportScorecardToDevice(ExportOutputFormat.PNG) },
+            onSaveJpegToDevice = { vm.exportScorecardToDevice(ExportOutputFormat.JPEG) }
         )
     }
 
-    // Share Scorecard Format Dialog (PDF / PNG / Copy Summary)
+    // Share Scorecard Format Dialog (PDF / PNG / JPEG / Copy Summary)
     if (showShareDialog) {
         ScorecardShareFormatDialog(
             onDismiss = { showShareDialog = false },
-            onSharePdf = { shareScorecard(asPng = false) },
-            onSharePng = { shareScorecard(asPng = true) },
+            onSharePdf = { shareScorecard(ExportOutputFormat.PDF) },
+            onSharePng = { shareScorecard(ExportOutputFormat.PNG) },
+            onShareJpeg = { shareScorecard(ExportOutputFormat.JPEG) },
             onCopySummary = ::copyScorecardSummary
         )
     }

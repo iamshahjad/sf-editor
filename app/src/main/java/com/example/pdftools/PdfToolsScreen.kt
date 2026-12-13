@@ -80,6 +80,10 @@ import androidx.compose.ui.unit.dp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentFileManager
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfSectionHeader
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.SfToolActionTile
@@ -158,6 +162,7 @@ fun PdfToolsScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lastOutputDocId by remember { mutableStateOf<Long?>(null) }
+    var exportResultSource by remember { mutableStateOf<ExportSource?>(null) }
 
     // Native Android System File Manager for any single-PDF tool
     val singlePdfPickerLauncher = rememberLauncherForActivityResult(
@@ -270,6 +275,16 @@ fun PdfToolsScreen(
                 val doc = container.repository.registerLocalFile(dest, dest.name, "application/pdf", pages)
                 statusMessage = "Converted ${uris.size} image(s) into ${doc.name}"
                 lastOutputDocId = doc.id
+                exportResultSource = ExportSource(
+                    title = "Images Converted to PDF",
+                    summary = "${uris.size} image(s) • $pages page(s) • ${doc.name}",
+                    baseName = dest.nameWithoutExtension,
+                    files = listOf(dest),
+                    sourceKind = ExportSourceKind.PDF,
+                    defaultFormat = ExportOutputFormat.PDF,
+                    savedDocumentId = doc.id,
+                    pageCount = pages
+                )
             } catch (e: Exception) {
                 errorMessage = e.localizedMessage ?: "Conversion failed."
             } finally {
@@ -298,6 +313,16 @@ fun PdfToolsScreen(
                     val saved = container.repository.registerLocalFile(dest, dest.name, "application/pdf", pages)
                     statusMessage = "Converted Word (.docx) to ${saved.name} ($pages page(s))"
                     lastOutputDocId = saved.id
+                    exportResultSource = ExportSource(
+                        title = "Word Converted to PDF",
+                        summary = "${saved.name} • $pages page(s)",
+                        baseName = dest.nameWithoutExtension,
+                        files = listOf(dest),
+                        sourceKind = ExportSourceKind.PDF,
+                        defaultFormat = ExportOutputFormat.PDF,
+                        savedDocumentId = saved.id,
+                        pageCount = pages
+                    )
                 } catch (e: Exception) {
                     errorMessage = e.localizedMessage ?: "Could not convert DOCX. Ensure it is a valid .docx file."
                 } finally {
@@ -308,11 +333,13 @@ fun PdfToolsScreen(
     }
 
     fun launchToolPicker(tool: PdfToolId) {
-        // Always clear any previously active dialog or cached PDF before launching system picker
+        // Always clear any previously active dialog, result, or cached PDF before launching system picker
         activeTool = null
         pickedPrimaryDoc = null
         pickedDonorDoc = null
         pickedMergeDocs = emptyList()
+        exportResultSource = null
+        errorMessage = null
         when (tool) {
             PdfToolId.IMAGES_TO_PDF -> launchMultiImagePicker()
             PdfToolId.WORD_TO_PDF -> {
@@ -490,6 +517,12 @@ fun PdfToolsScreen(
                 pendingToolName = PdfToolId.MERGE.name
                 multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
             },
+            onReplaceMergePdfs = {
+                activeTool = null
+                pickedMergeDocs = emptyList()
+                pendingToolName = PdfToolId.MERGE.name
+                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
             onPickDonorPdf = {
                 donorPdfPickerLauncher.launch(arrayOf("application/pdf"))
             },
@@ -509,10 +542,12 @@ fun PdfToolsScreen(
                     errorMessage = null
                     statusMessage = null
                     lastOutputDocId = null
+                    exportResultSource = null
                     try {
-                        val (msg, outId) = block()
-                        statusMessage = msg
-                        lastOutputDocId = outId
+                        val result = block()
+                        statusMessage = result.summary
+                        lastOutputDocId = result.savedDocumentId
+                        exportResultSource = result
                     } catch (e: Exception) {
                         errorMessage = e.localizedMessage ?: "Tool operation failed."
                     } finally {
@@ -521,6 +556,15 @@ fun PdfToolsScreen(
                 }
             },
             container = container
+        )
+    }
+
+    exportResultSource?.let { source ->
+        InSectionResultExportSheet(
+            source = source,
+            container = container,
+            onDismiss = { exportResultSource = null },
+            onOpenInViewer = onOpenDocument
         )
     }
 }
@@ -533,10 +577,11 @@ private fun PdfToolRunnerDialog(
     pickedDonorDoc: DocumentEntity?,
     onChangePrimaryPdf: () -> Unit,
     onAddMoreMergePdfs: () -> Unit,
+    onReplaceMergePdfs: () -> Unit,
     onPickDonorPdf: () -> Unit,
     container: SfEditorContainer,
     onDismiss: () -> Unit,
-    onRunTool: (suspend () -> Pair<String, Long?>) -> Unit
+    onRunTool: (suspend () -> ExportSource) -> Unit
 ) {
     var startPageText by remember(pickedDoc?.id) { mutableStateOf("1") }
     var endPageText by remember(pickedDoc?.id) { mutableStateOf((pickedDoc?.pageCount ?: 1).toString()) }
@@ -547,6 +592,53 @@ private fun PdfToolRunnerDialog(
 
     var headerText by remember(pickedDoc?.id) { mutableStateOf("") }
     var footerText by remember(pickedDoc?.id) { mutableStateOf("") }
+
+    // Graceful edge-case validation based on freshly opened PDF's page count
+    val pageCount = pickedDoc?.pageCount ?: 0
+    val validationWarning: String? = when (tool) {
+        PdfToolId.MERGE -> if (pickedMergeDocs.size < 2) {
+            "Select at least 2 PDF files from your device to merge."
+        } else null
+        PdfToolId.DELETE_PAGES -> when {
+            pageCount <= 1 -> "This PDF has only 1 page. Select a PDF with at least 2 pages to delete a page."
+            else -> {
+                val parsed = PdfToolkitEngine.parsePageSpec(pageSpecText, pageCount).toSet()
+                when {
+                    parsed.isEmpty() -> "Enter valid page numbers between 1 and $pageCount."
+                    parsed.size >= pageCount -> "You cannot delete all $pageCount pages. Leave at least 1 page remaining."
+                    else -> null
+                }
+            }
+        }
+        PdfToolId.REORDER_PAGES -> when {
+            pageCount <= 1 -> "This PDF has only 1 page. Select a multi-page PDF to reorder pages."
+            PdfToolkitEngine.parsePageSpec(pageSpecText, pageCount).isEmpty() ->
+                "Enter a valid page order using numbers 1 to $pageCount (e.g., 2,1)."
+            else -> null
+        }
+        PdfToolId.SPLIT -> when {
+            pageCount <= 1 -> "This PDF has only 1 page. Select a multi-page PDF to split a page range."
+            else -> {
+                val s = startPageText.toIntOrNull()
+                val e = endPageText.toIntOrNull()
+                if (s == null || e == null || s < 1 || e < s || e > pageCount) {
+                    "Enter a valid range between 1 and $pageCount."
+                } else null
+            }
+        }
+        PdfToolId.EXTRACT_PAGES -> {
+            if (PdfToolkitEngine.parsePageSpec(pageSpecText, pageCount).isEmpty()) {
+                "Enter valid page numbers between 1 and $pageCount."
+            } else null
+        }
+        PdfToolId.DUPLICATE_PAGE -> {
+            val p = pageSpecText.toIntOrNull()
+            if (p == null || p < 1 || p > pageCount) {
+                "Enter a page number between 1 and $pageCount."
+            } else null
+        }
+        else -> null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -577,18 +669,26 @@ private fun PdfToolRunnerDialog(
                             )
                         }
                     }
-                    if (pickedMergeDocs.size < 2) {
-                        Text(
-                            "Select at least 2 PDF files from your device to merge.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onAddMoreMergePdfs,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Add More PDFs from Files")
+                        OutlinedButton(
+                            onClick = onAddMoreMergePdfs,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("merge_add_more_btn")
+                        ) {
+                            Text("Add PDFs", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onReplaceMergePdfs,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("merge_change_files_btn")
+                        ) {
+                            Text("Change Files", maxLines = 1)
+                        }
                     }
                 } else {
                     pickedDoc?.let { doc ->
@@ -610,11 +710,29 @@ private fun PdfToolRunnerDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = onChangePrimaryPdf) {
-                                    Text("Change")
+                                TextButton(
+                                    onClick = onChangePrimaryPdf,
+                                    modifier = Modifier.testTag("pdf_tool_change_file_btn")
+                                ) {
+                                    Text("Change File")
                                 }
                             }
                         }
+                    }
+                }
+
+                validationWarning?.let { warning ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = warning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
 
@@ -780,7 +898,7 @@ private fun PdfToolRunnerDialog(
         },
         confirmButton = {
             Button(
-                enabled = when (tool) {
+                enabled = validationWarning == null && when (tool) {
                     PdfToolId.MERGE -> pickedMergeDocs.size >= 2
                     PdfToolId.INSERT_FROM_PDF -> pickedDoc != null && pickedDonorDoc != null
                     else -> pickedDoc != null
@@ -796,7 +914,16 @@ private fun PdfToolRunnerDialog(
                             val out = fm.createUniqueFile(fm.documentsDir, "Merged_${System.currentTimeMillis() % 10000}", "pdf")
                             val pages = PdfToolkitEngine.mergePdfs(files, out)
                             val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                            return@onRunTool "Merged ${files.size} PDFs into ${saved.name} ($pages pages)" to saved.id
+                            return@onRunTool ExportSource(
+                                title = "PDFs Merged Successfully",
+                                summary = "Merged ${files.size} PDFs • $pages page(s) • ${saved.name}",
+                                baseName = out.nameWithoutExtension,
+                                files = listOf(out),
+                                sourceKind = ExportSourceKind.PDF,
+                                defaultFormat = ExportOutputFormat.PDF,
+                                savedDocumentId = saved.id,
+                                pageCount = pages
+                            )
                         }
 
                         val doc = pickedDoc ?: error("No PDF selected")
@@ -810,54 +937,126 @@ private fun PdfToolRunnerDialog(
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Split_${s}_${e}", "pdf")
                                 val pages = PdfToolkitEngine.splitPdf(srcFile, s, e, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Split pages $s–$e into ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "PDF Split Complete",
+                                    summary = "Pages $s–$e ($pages page(s)) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.COMPRESS -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Compressed", "pdf")
                                 val (before, after) = PdfToolkitEngine.compressPdf(srcFile, out, compressionLevel)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf")
-                                "Compressed from ${DocumentFileManager.formatFileSize(before)} to ${DocumentFileManager.formatFileSize(after)}" to saved.id
+                                ExportSource(
+                                    title = "PDF Compressed",
+                                    summary = "${DocumentFileManager.formatFileSize(before)} -> ${DocumentFileManager.formatFileSize(after)} • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = saved.pageCount
+                                )
                             }
                             PdfToolId.ROTATE -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Rotated", "pdf")
                                 val pages = PdfToolkitEngine.rotatePdf(srcFile, rotateDeg, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Rotated all pages by ${rotateDeg}° -> ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "PDF Rotated (${rotateDeg}°)",
+                                    summary = "$pages page(s) rotated • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.DELETE_PAGES -> {
                                 val toDel = PdfToolkitEngine.parsePageSpec(pageSpecText, doc.pageCount).toSet()
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Trimmed", "pdf")
                                 val pages = PdfToolkitEngine.deletePages(srcFile, toDel, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Deleted ${toDel.size} page(s) -> ${saved.name} ($pages remaining)" to saved.id
+                                ExportSource(
+                                    title = "Pages Deleted",
+                                    summary = "Removed ${toDel.size} page(s) • $pages remaining • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.REORDER_PAGES -> {
                                 val order = PdfToolkitEngine.parsePageSpec(pageSpecText, doc.pageCount)
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Reordered", "pdf")
                                 val pages = PdfToolkitEngine.reorderPages(srcFile, order, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Reordered PDF saved as ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "Pages Reordered",
+                                    summary = "$pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.EXTRACT_PAGES -> {
                                 val list = PdfToolkitEngine.parsePageSpec(pageSpecText, doc.pageCount)
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Extracted", "pdf")
                                 val pages = PdfToolkitEngine.extractPages(srcFile, list, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Extracted $pages page(s) into ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "Pages Extracted",
+                                    summary = "Extracted $pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.DUPLICATE_PAGE -> {
                                 val p = pageSpecText.toIntOrNull() ?: 1
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Duplicated", "pdf")
                                 val pages = PdfToolkitEngine.duplicatePage(srcFile, p, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Duplicated page $p -> ${saved.name} ($pages pages)" to saved.id
+                                ExportSource(
+                                    title = "Page Duplicated",
+                                    summary = "Duplicated page $p • $pages total page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.INSERT_BLANK -> {
                                 val p = pageSpecText.toIntOrNull() ?: 1
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_WithBlank", "pdf")
                                 val pages = PdfToolkitEngine.insertBlankPage(srcFile, p, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Inserted blank A4 page -> ${saved.name} ($pages pages)" to saved.id
+                                ExportSource(
+                                    title = "Blank Page Inserted",
+                                    summary = "$pages total page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.INSERT_FROM_PDF -> {
                                 val donor = pickedDonorDoc ?: error("Select a second PDF to insert pages from.")
@@ -865,7 +1064,16 @@ private fun PdfToolRunnerDialog(
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Spliced", "pdf")
                                 val pages = PdfToolkitEngine.insertPagesFromPdf(srcFile, File(donor.filePath), p, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Inserted pages from ${donor.name} -> ${saved.name} ($pages pages)" to saved.id
+                                ExportSource(
+                                    title = "PDF Pages Inserted",
+                                    summary = "Inserted from ${donor.name} • $pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.PDF_TO_JPG, PdfToolId.PDF_TO_PNG -> {
                                 val asPng = tool == PdfToolId.PDF_TO_PNG
@@ -878,45 +1086,111 @@ private fun PdfToolRunnerDialog(
                                         1
                                     )
                                 }
-                                "Exported ${imgs.size} ${if (asPng) "PNG" else "JPG"} image(s) to Documents" to null
+                                ExportSource(
+                                    title = if (asPng) "PDF Converted to PNG" else "PDF Converted to JPEG",
+                                    summary = "${imgs.size} page image(s) ready to Save or Share",
+                                    baseName = stem,
+                                    files = imgs,
+                                    sourceKind = ExportSourceKind.IMAGES,
+                                    defaultFormat = if (asPng) ExportOutputFormat.PNG else ExportOutputFormat.JPEG,
+                                    savedDocumentId = null,
+                                    pageCount = imgs.size
+                                )
                             }
                             PdfToolId.PDF_TO_TEXT -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, stem, "txt")
                                 val txt = PdfToolkitEngine.pdfToText(srcFile, out)
                                 repo.registerLocalFile(out, out.name, "text/plain", 1)
-                                "Extracted ${txt.length} chars to ${out.name}" to null
+                                ExportSource(
+                                    title = "Text Extracted (.txt)",
+                                    summary = "${txt.length} characters • ${out.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.OTHER_FILE,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = null,
+                                    pageCount = 1,
+                                    nativeMimeType = "text/plain"
+                                )
                             }
                             PdfToolId.PDF_TO_WORD -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, stem, "docx")
                                 val pages = PdfToolkitEngine.pdfToWordDocx(srcFile, out)
                                 repo.registerLocalFile(out, out.name, fm.guessMimeType("docx"), pages)
-                                "Created Word document ${out.name} ($pages page(s))" to null
+                                ExportSource(
+                                    title = "Word Document Ready (.docx)",
+                                    summary = "$pages page(s) • ${out.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.OTHER_FILE,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = null,
+                                    pageCount = pages,
+                                    nativeMimeType = fm.guessMimeType("docx")
+                                )
                             }
                             PdfToolId.PDF_TO_EXCEL -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, stem, "xlsx")
                                 val rows = PdfToolkitEngine.pdfToExcelXlsx(srcFile, out)
                                 repo.registerLocalFile(out, out.name, fm.guessMimeType("xlsx"), 1)
-                                "Created Excel workbook ${out.name} ($rows row(s))" to null
+                                ExportSource(
+                                    title = "Excel Workbook Ready (.xlsx)",
+                                    summary = "$rows row(s) extracted • ${out.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.OTHER_FILE,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = null,
+                                    pageCount = 1,
+                                    nativeMimeType = fm.guessMimeType("xlsx")
+                                )
                             }
                             PdfToolId.PAGE_NUMBERS -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Numbered", "pdf")
                                 val pages = PdfToolkitEngine.addPageNumbers(srcFile, pageNumberPos, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Stamped page numbers on $pages page(s) -> ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "Page Numbers Added",
+                                    summary = "$pages page(s) numbered • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.HEADER_FOOTER -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_HeaderFooter", "pdf")
                                 val pages = PdfToolkitEngine.addHeaderAndFooter(srcFile, headerText, footerText, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Header & footer stamped -> ${saved.name}" to saved.id
+                                ExportSource(
+                                    title = "Header & Footer Stamped",
+                                    summary = "$pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
                             PdfToolId.REPAIR_PDF -> {
                                 val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Repaired", "pdf")
                                 val pages = PdfToolkitEngine.repairPdf(srcFile, out)
                                 val saved = repo.registerLocalFile(out, out.name, "application/pdf", pages)
-                                "Rebuilt clean PDF cross-reference table -> ${saved.name} ($pages page(s))" to saved.id
+                                ExportSource(
+                                    title = "PDF Repaired",
+                                    summary = "Rebuilt clean structure • $pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             }
-                            else -> "Done" to null
+                            else -> error("Unsupported tool")
                         }
                     }
                 }

@@ -3,6 +3,8 @@ package com.example.pdftools
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Save
@@ -80,6 +83,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -90,8 +94,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.rememberSingleImagePicker
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.pdfeditor.PdfEditorEngine
 import com.example.pdfreader.PdfRendererEngine
 import com.example.ui.theme.BrandBorderLight
@@ -125,6 +134,7 @@ fun WatermarkStudioScreen(
     onBack: () -> Unit,
     onSavedOpenReader: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val rendererEngine = remember { PdfRendererEngine(container.fileManager.tempDir) }
@@ -152,6 +162,7 @@ fun WatermarkStudioScreen(
     var isBusy by remember { mutableStateOf(false) }
     var removalBannerText by remember { mutableStateOf<String?>(null) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
+    var completedExportSource by remember { mutableStateOf<ExportSource?>(null) }
 
     val logoImagePicker = rememberSingleImagePicker { uri ->
         scope.launch {
@@ -197,6 +208,35 @@ fun WatermarkStudioScreen(
             }
             is PdfRendererEngine.OpenResult.Error -> {
                 errorBanner = res.message
+            }
+        }
+    }
+
+    // Fresh Change File launcher
+    val changeFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            scope.launch {
+                isBusy = true
+                errorBanner = null
+                removalBannerText = null
+                completedExportSource = null
+                try {
+                    val freshDoc = container.repository.importFromSafUri(uri)
+                    val freshFile = File(freshDoc.filePath)
+                    docEntity = freshDoc
+                    workingUndoStack = emptyList()
+                    detectedWatermarks = emptyList()
+                    workingFile = freshFile
+                    reloadWorkingPdf(freshFile, 0)
+                    removalRevision++
+                } catch (e: Exception) {
+                    errorBanner = e.localizedMessage ?: "Failed to load selected PDF."
+                } finally {
+                    isBusy = false
+                }
             }
         }
     }
@@ -366,7 +406,16 @@ fun WatermarkStudioScreen(
                     pageCount = pages
                 )
                 isBusy = false
-                onSavedOpenReader(saved.id)
+                completedExportSource = ExportSource(
+                    title = if (activeMode == WatermarkStudioMode.ADD) "Watermark Applied" else "Watermark Removed",
+                    summary = "${saved.name} • $pages page(s)",
+                    baseName = dest.nameWithoutExtension,
+                    files = listOf(dest),
+                    sourceKind = ExportSourceKind.PDF,
+                    defaultFormat = ExportOutputFormat.PDF,
+                    savedDocumentId = saved.id,
+                    pageCount = pages
+                )
             } catch (e: Exception) {
                 isBusy = false
                 errorBanner = e.localizedMessage ?: "Failed to save PDF."
@@ -408,6 +457,17 @@ fun WatermarkStudioScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { changeFileLauncher.launch(arrayOf("application/pdf")) },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("wm_change_file_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = "Change File",
+                            tint = ExamPurple700
+                        )
+                    }
                     Button(
                         onClick = ::saveAndExport,
                         enabled = !isBusy && workingFile != null &&
@@ -707,6 +767,15 @@ fun WatermarkStudioScreen(
                 }
             }
         }
+    }
+
+    completedExportSource?.let { source ->
+        InSectionResultExportSheet(
+            source = source,
+            container = container,
+            onDismiss = { completedExportSource = null },
+            onOpenInViewer = onSavedOpenReader
+        )
     }
 }
 

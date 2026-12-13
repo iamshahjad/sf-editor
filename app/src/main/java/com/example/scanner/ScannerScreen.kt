@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.rememberMultiImagePicker
 import java.io.File
 
@@ -76,13 +77,7 @@ fun ScannerScreen(
         context.startActivity(Intent.createChooser(shareIntent, "Share Scanned Document"))
     }
 
-    LaunchedEffect(state.lastSavedDocument) {
-        val saved = state.lastSavedDocument
-        if (saved != null && saved.mimeType == "application/pdf") {
-            vm.clearSavedDocumentEvent()
-            onOpenDocument(saved.id)
-        }
-    }
+    // Keep user right inside Scanner after saving so they can choose PDF/PNG/JPEG, Save to Device, or Share
 
     BackHandler {
         when (state.stage) {
@@ -185,6 +180,18 @@ fun ScannerScreen(
                     showSaveShareSheet = false
                     launchAndroidShareSheet(files, mimeType)
                 }
+            }
+        )
+    }
+
+    state.lastExportSource?.let { exportSource ->
+        InSectionResultExportSheet(
+            source = exportSource,
+            container = container,
+            onDismiss = { vm.clearSavedDocumentEvent() },
+            onOpenInViewer = { id ->
+                vm.clearSavedDocumentEvent()
+                onOpenDocument(id)
             }
         )
     }

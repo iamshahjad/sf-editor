@@ -69,6 +69,8 @@ import com.example.ui.theme.SoftLavenderCardBorder
 import com.example.ui.theme.sfHeadingColor
 
 private const val DEVELOPER_EMAIL = "zameeralam121@gmail.com"
+private const val BUSINESS_ADDRESS =
+    "Ward No. 11, Pachgawa, Main Road, Bagaha 2, Bagaha, Pashchim Champaran, Bihar - 845105, India"
 private const val ONLINE_PRIVACY_POLICY_URL = "https://sfpdftools.blogspot.com/p/privacy-policy.html"
 
 private data class LegalSection(
@@ -76,6 +78,7 @@ private data class LegalSection(
     val title: String,
     val body: String,
     val contactEmail: String? = null,
+    val contactAddress: String? = null,
     val policyUrl: String? = null
 )
 
@@ -83,7 +86,7 @@ private val privacyPolicySections = listOf(
     LegalSection(
         number = "1",
         title = "Overview",
-        body = "SF PDF Tools: Edit, Scan & Sign is built with a privacy-first, offline-first architecture. We respect your privacy and do not collect, sell, or share personal user documents. This Privacy Policy explains how SF PDF Tools handles your data when you use the app."
+        body = "SF PDF Tools is an offline-first mobile utility application operated by SF PDF TOOLS (Udyam Reg. No.: UDYAM-BR-38-0081401). We respect your privacy and do not collect, sell, or share personal user documents. This Privacy Policy explains how SF PDF Tools handles your data when you use the app."
     ),
     LegalSection(
         number = "2",
@@ -105,7 +108,7 @@ private val privacyPolicySections = listOf(
     LegalSection(
         number = "5",
         title = "Optional Online Features",
-        body = "Core tools work offline without uploading your files over the internet. Only if you voluntarily trigger an optional online AI feature is that specific query transmitted securely to process your request."
+        body = "Core PDF, scanning, OCR, and resizing tools work offline without an internet connection. If you explicitly choose to enable and use the optional Online AI Document Assistant, only the specific text or query you submit during that session is transmitted securely over encrypted HTTPS to generate your response and is not stored permanently by SF PDF TOOLS."
     ),
     LegalSection(
         number = "6",
@@ -119,9 +122,10 @@ private val privacyPolicySections = listOf(
     ),
     LegalSection(
         number = "8",
-        title = "Developer Contact",
-        body = "Developer: Shahjad Ansari",
+        title = "Contact Us & Grievance Information",
+        body = "Business / Publisher Name: SF PDF TOOLS\nUdyam MSME Reg. No.: UDYAM-BR-38-0081401\nProprietor & Grievance Officer: Shahjad Ansari",
         contactEmail = DEVELOPER_EMAIL,
+        contactAddress = BUSINESS_ADDRESS,
         policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
@@ -130,7 +134,7 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "1",
         title = "Acceptance of Terms",
-        body = "By installing or using SF PDF Tools (\"the App\"), developed by Shahjad Ansari, you agree to be bound by these Terms & Conditions. If you do not agree, please discontinue using the App."
+        body = "By installing or using SF PDF Tools (\"the App\"), operated by SF PDF TOOLS (Proprietor: Shahjad Ansari), you agree to be bound by these Terms & Conditions. If you do not agree, please discontinue using the App."
     ),
     LegalSection(
         number = "2",
@@ -150,7 +154,7 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "5",
         title = "Intellectual Property",
-        body = "The SF PDF Tools name, SF logo, interface design, custom graphics, and source code are the intellectual property of Shahjad Ansari. Unauthorized copying, reverse engineering, or redistribution of the App is prohibited."
+        body = "The SF PDF Tools name, SF logo, interface design, custom graphics, and source code are the intellectual property of SF PDF TOOLS (Proprietor: Shahjad Ansari). Unauthorized copying, reverse engineering, or redistribution of the App is prohibited."
     ),
     LegalSection(
         number = "6",
@@ -165,8 +169,9 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "8",
         title = "Contact Information",
-        body = "Developer: Shahjad Ansari\nSupport: Available for SF PDF Tools via developer email.",
+        body = "Business / Publisher Name: SF PDF TOOLS\nUdyam MSME Reg. No.: UDYAM-BR-38-0081401\nProprietor & Grievance Officer: Shahjad Ansari\nSupport: Available for SF PDF Tools via developer email.",
         contactEmail = DEVELOPER_EMAIL,
+        contactAddress = BUSINESS_ADDRESS,
         policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
@@ -298,7 +303,7 @@ fun PrivacyPolicyTermsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = if (selectedTab == 0) {
-                                        "Privacy Policy for SF PDF Tools: Edit, Scan & Sign"
+                                        "Privacy Policy for SF PDF Tools"
                                     } else {
                                         "Terms & Conditions for SF PDF Tools"
                                     },
@@ -307,11 +312,7 @@ fun PrivacyPolicyTermsScreen(
                                     color = sfHeadingColor()
                                 )
                                 Text(
-                                    text = if (selectedTab == 0) {
-                                        "Effective Date: December 11, 2026 | Developer: Shahjad Ansari"
-                                    } else {
-                                        "Effective Date: December 11, 2026 | Developer: Shahjad Ansari"
-                                    },
+                                    text = "Effective Date: December 13, 2026 | Publisher: SF PDF TOOLS (Proprietor: Shahjad Ansari)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = subtitleColor
                                 )
@@ -383,6 +384,14 @@ fun PrivacyPolicyTermsScreen(
                                         lineHeight = 21.sp
                                     )
                                 }
+                            }
+                            section.contactAddress?.let { address ->
+                                Text(
+                                    text = "Address: $address",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 21.sp
+                                )
                             }
                             section.policyUrl?.let { url ->
                                 val linkColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple

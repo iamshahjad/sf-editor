@@ -79,6 +79,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportCard
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.rememberSingleImagePicker
 import com.example.core.ui.takePersistableReadPermissionSafe
@@ -668,66 +673,54 @@ fun ExamImageStudioScreen(
                 }
             }
 
-            // Save / Export / Share Actions
+            // In-Section Multi-Format Save & Share (JPEG / PNG / PDF)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = vm::saveProcessedJpgToDocuments,
-                        enabled = state.processedResult != null && !state.isProcessing,
-                        colors = ButtonDefaults.buttonColors(containerColor = Cobalt500, contentColor = PureWhite),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("exam_img_save_jpg")
+                val res = state.processedResult
+                val liveFile = state.processedPreviewFile
+                if (res != null && liveFile != null && liveFile.exists()) {
+                    InSectionResultExportCard(
+                        source = ExportSource(
+                            title = "Result Ready to Save & Share",
+                            summary = "${res.widthPx} × ${res.heightPx} px • ${String.format(Locale.US, "%.1f KB", res.sizeKb)} (JPG)",
+                            baseName = vm.suggestedBaseName(),
+                            files = listOf(liveFile),
+                            sourceKind = ExportSourceKind.IMAGES,
+                            defaultFormat = ExportOutputFormat.JPEG,
+                            savedDocumentId = null,
+                            pageCount = 1
+                        ),
+                        container = container
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Save Resized JPG to SF PDF Tools")
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val defaultName = "${toolType.name.lowercase()}_${state.config.targetWidthPx}x${state.config.targetHeightPx}.jpg"
-                                exportJpgLauncher.launch(defaultName)
-                            },
-                            enabled = state.processedResult != null && !state.isProcessing,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exam_img_export_saf")
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save As JPG")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val savedFile = state.savedImageFile
-                                if (savedFile != null && savedFile.exists()) {
-                                    val shareIntent = container.fileManager.createShareIntent(savedFile, "image/jpeg")
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${toolType.title}"))
-                                }
-                            },
-                            enabled = state.savedImageFile != null,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exam_img_share_btn")
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share")
-                        }
+                        Text(
+                            text = "Select an image above to preview, switch between JPEG / PNG / PDF, Save to Device, or Share.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
                     }
                 }
             }
 
             item { Spacer(Modifier.height(18.dp)) }
         }
+    }
+
+    state.sheetExportSource?.let { sheetSource ->
+        InSectionResultExportSheet(
+            source = sheetSource,
+            container = container,
+            onDismiss = vm::dismissSheetExport,
+            onOpenInViewer = { id ->
+                vm.dismissSheetExport()
+                onOpenPdfReader(id)
+            }
+        )
     }
 }

@@ -687,20 +687,20 @@ fun ScorecardBottomActionBar(
 }
 
 /**
- * Clean format chooser dialog for "Download Scorecard" (PDF or PNG to device or quick save).
+ * Clean format chooser dialog for "Save Scorecard to Device" (PDF, PNG, or JPEG).
  */
 @Composable
 fun ScorecardDownloadFormatDialog(
     onDismiss: () -> Unit,
-    onDownloadPdfToDevice: () -> Unit,
-    onDownloadPngToDevice: () -> Unit,
-    onQuickSavePdfInApp: () -> Unit
+    onSavePdfToDevice: () -> Unit,
+    onSavePngToDevice: () -> Unit,
+    onSaveJpegToDevice: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Download Scorecard",
+                text = "Save Scorecard to Device",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -708,38 +708,38 @@ fun ScorecardDownloadFormatDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Choose how you would like to save your offline Exam Scorecard:",
+                    text = "Choose format to save directly into Downloads/SF PDF Tools:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ScorecardFormatOptionRow(
                     icon = Icons.Filled.PictureAsPdf,
-                    title = "Download as PDF",
-                    subtitle = "Save complete A4 scorecard with section table & audit to device",
+                    title = "Save as PDF (.pdf)",
+                    subtitle = "Complete multi-page A4 scorecard with section & question audit",
                     testTag = "exam_dialog_download_pdf_btn",
                     onClick = {
                         onDismiss()
-                        onDownloadPdfToDevice()
+                        onSavePdfToDevice()
                     }
                 )
                 ScorecardFormatOptionRow(
                     icon = Icons.Filled.Image,
-                    title = "Save as PNG Image",
-                    subtitle = "High-resolution scorecard image ready for gallery & printing",
+                    title = "Save as PNG (.png)",
+                    subtitle = "Lossless high-resolution scorecard image for gallery & printing",
                     testTag = "exam_dialog_download_png_btn",
                     onClick = {
                         onDismiss()
-                        onDownloadPngToDevice()
+                        onSavePngToDevice()
                     }
                 )
                 ScorecardFormatOptionRow(
-                    icon = Icons.Filled.FolderSpecial,
-                    title = "Quick Save PDF to SF PDF Tools",
-                    subtitle = "Instant save inside Documents/SF PDF Tools library",
-                    testTag = "exam_dialog_quicksave_pdf_btn",
+                    icon = Icons.Filled.Image,
+                    title = "Save as JPEG (.jpg)",
+                    subtitle = "Compact crisp scorecard photo ideal for quick uploads & sharing",
+                    testTag = "exam_dialog_download_jpg_btn",
                     onClick = {
                         onDismiss()
-                        onQuickSavePdfInApp()
+                        onSaveJpegToDevice()
                     }
                 )
             }
@@ -752,13 +752,14 @@ fun ScorecardDownloadFormatDialog(
 }
 
 /**
- * Clean format chooser dialog for "Share Scorecard" (PDF, PNG, or Copy Summary).
+ * Clean format chooser dialog for "Share Scorecard" (PDF, PNG, JPEG, or Copy Summary).
  */
 @Composable
 fun ScorecardShareFormatDialog(
     onDismiss: () -> Unit,
     onSharePdf: () -> Unit,
     onSharePng: () -> Unit,
+    onShareJpeg: () -> Unit,
     onCopySummary: () -> Unit
 ) {
     AlertDialog(
@@ -779,7 +780,7 @@ fun ScorecardShareFormatDialog(
                 )
                 ScorecardFormatOptionRow(
                     icon = Icons.Filled.PictureAsPdf,
-                    title = "Share as PDF",
+                    title = "Share as PDF (.pdf)",
                     subtitle = "Send complete multi-page scorecard PDF attachment",
                     testTag = "exam_dialog_share_pdf_btn",
                     onClick = {
@@ -789,12 +790,22 @@ fun ScorecardShareFormatDialog(
                 )
                 ScorecardFormatOptionRow(
                     icon = Icons.Filled.Image,
-                    title = "Share as PNG Image",
-                    subtitle = "Best for quick sharing on WhatsApp & Telegram",
+                    title = "Share as PNG (.png)",
+                    subtitle = "Lossless high-resolution scorecard image",
                     testTag = "exam_dialog_share_png_btn",
                     onClick = {
                         onDismiss()
                         onSharePng()
+                    }
+                )
+                ScorecardFormatOptionRow(
+                    icon = Icons.Filled.Image,
+                    title = "Share as JPEG (.jpg)",
+                    subtitle = "Lightweight scorecard photo for fast WhatsApp & Telegram sharing",
+                    testTag = "exam_dialog_share_jpg_btn",
+                    onClick = {
+                        onDismiss()
+                        onShareJpeg()
                     }
                 )
                 ScorecardFormatOptionRow(

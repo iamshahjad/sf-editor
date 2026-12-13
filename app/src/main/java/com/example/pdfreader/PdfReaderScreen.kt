@@ -3,6 +3,8 @@ package com.example.pdfreader
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -101,7 +105,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentFileManager
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfPasswordPromptDialog
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SecurityActionPurple
 import kotlinx.coroutines.launch
@@ -129,6 +138,8 @@ fun PdfReaderScreen(
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var needsPassword by remember { mutableStateOf(false) }
+    var activePassword by remember { mutableStateOf<String?>(null) }
+    var showExportSheet by remember { mutableStateOf(false) }
 
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -198,6 +209,7 @@ fun PdfReaderScreen(
                     pageCount = res.pageCount
                     metadata = res.metadata
                     needsPassword = false
+                    activePassword = password.ifBlank { null }
                     isLoading = false
                 }
                 is PdfRendererEngine.OpenResult.PasswordRequired -> {
@@ -206,6 +218,29 @@ fun PdfReaderScreen(
                 }
                 is PdfRendererEngine.OpenResult.Error -> {
                     errorMessage = res.message
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    val openAnotherPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            scope.launch {
+                isLoading = true
+                errorMessage = null
+                try {
+                    val fresh = container.repository.importFromSafUri(uri)
+                    docEntity = fresh
+                    val f = File(fresh.filePath)
+                    activeFile = f
+                    engine.close()
+                    loadWithPassword(f, "")
+                } catch (e: Exception) {
+                    errorMessage = e.localizedMessage ?: "Unable to open selected PDF."
                     isLoading = false
                 }
             }
@@ -516,13 +551,13 @@ fun PdfReaderScreen(
                                 }
                             }
                             item {
-                                IconButton(onClick = {
-                                    activeFile?.let {
-                                        val intent = container.fileManager.createShareIntent(it)
-                                        context.startActivity(Intent.createChooser(intent, "Share PDF"))
-                                    }
-                                }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "Share PDF")
+                                IconButton(
+                                    onClick = {
+                                        if (activeFile != null) showExportSheet = true
+                                    },
+                                    modifier = Modifier.testTag("reader_export_share_btn")
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = "Save or Share PDF / PNG / JPEG")
                                 }
                             }
                             item {
@@ -623,10 +658,18 @@ fun PdfReaderScreen(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { openAnotherPdfLauncher.launch(arrayOf("application/pdf")) },
+                            modifier = Modifier.testTag("reader_open_another_pdf_btn")
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Another PDF")
+                        }
                         TextButton(onClick = onBack) { Text("Return") }
                     }
                 }
@@ -753,6 +796,25 @@ fun PdfReaderScreen(
             confirmButton = {
                 TextButton(onClick = { showBookmarksDialog = false }) { Text("Close") }
             }
+        )
+    }
+
+    if (showExportSheet && activeFile != null) {
+        val file = activeFile!!
+        InSectionResultExportSheet(
+            source = ExportSource(
+                title = "Save or Share Document",
+                summary = "${docEntity?.name ?: file.name} • $pageCount page(s)",
+                baseName = (docEntity?.name ?: file.name).substringBeforeLast('.'),
+                files = listOf(file),
+                sourceKind = ExportSourceKind.PDF,
+                defaultFormat = ExportOutputFormat.PDF,
+                savedDocumentId = null,
+                pageCount = pageCount.coerceAtLeast(1),
+                pdfPassword = activePassword
+            ),
+            container = container,
+            onDismiss = { showExportSheet = false }
         )
     }
 }

@@ -1,19 +1,25 @@
 package com.example.core.storage
 
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
@@ -92,6 +98,7 @@ class DocumentFileManager(private val context: Context) {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
+            val rawMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
             val resolvedName = queryDisplayName(uri)?.takeIf { it.isNotBlank() }
                 ?: "Imported_${System.currentTimeMillis()}.$preferredExt"
             val rawExt = if (resolvedName.contains('.')) {
@@ -99,23 +106,62 @@ class DocumentFileManager(private val context: Context) {
             } else {
                 ""
             }
-            val ext = rawExt.takeIf { it.length in 1..6 && it.all(Char::isLetterOrDigit) } ?: preferredExt
+            val knownExts = setOf("pdf", "jpg", "jpeg", "png", "webp", "docx", "xlsx", "txt", "csv", "html", "htm")
+            val isPdfIntent = preferredExt.equals("pdf", ignoreCase = true) ||
+                rawMime?.contains("pdf", ignoreCase = true) == true
+            val ext = when {
+                isPdfIntent && rawExt == "pdf" -> "pdf"
+                isPdfIntent && rawExt !in knownExts -> "pdf"
+                rawExt in knownExts -> rawExt
+                else -> preferredExt.lowercase(Locale.US)
+            }
             val destFile = createUniqueFile(documentsDir, resolvedName, ext)
 
-            val inputStream = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
-                ?: if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                    runCatching { FileInputStream(File(uri.path!!)) }.getOrNull()
-                } else {
-                    null
+            // Read fresh binary stream with ParcelFileDescriptor & file:// fallbacks
+            var copiedBytes = 0L
+            val directStream = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+            if (directStream != null) {
+                directStream.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        copiedBytes = input.copyTo(output, bufferSize = 32 * 1024)
+                        output.flush()
+                    }
                 }
-
-            inputStream?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+            } else {
+                val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+                if (pfd != null) {
+                    pfd.use { descriptor ->
+                        FileInputStream(descriptor.fileDescriptor).use { input ->
+                            FileOutputStream(destFile).use { output ->
+                                copiedBytes = input.copyTo(output, bufferSize = 32 * 1024)
+                                output.flush()
+                            }
+                        }
+                    }
+                } else if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    val srcFile = File(uri.path!!)
+                    if (srcFile.exists() && srcFile.canRead()) {
+                        FileInputStream(srcFile).use { input ->
+                            FileOutputStream(destFile).use { output ->
+                                copiedBytes = input.copyTo(output, bufferSize = 32 * 1024)
+                                output.flush()
+                            }
+                        }
+                    }
                 }
-            } ?: throw IllegalStateException("Unable to read selected file.")
+            }
 
-            val rawMime = context.contentResolver.getType(uri)
+            if (!destFile.exists() || copiedBytes <= 0L || destFile.length() <= 0L) {
+                runCatching { destFile.delete() }
+                throw IllegalStateException("Selected file is empty or could not be read from device storage. Please choose another file.")
+            }
+
+            // Validate PDF magic header when loading a PDF so corrupt/non-PDF streams fail clearly
+            if (ext == "pdf" && !hasValidPdfHeader(destFile)) {
+                runCatching { destFile.delete() }
+                throw IllegalArgumentException("The selected file is not a valid PDF document or is corrupted.")
+            }
+
             val mimeType = if (ext == "pdf" || rawMime?.contains("pdf", ignoreCase = true) == true) {
                 "application/pdf"
             } else {
@@ -131,13 +177,96 @@ class DocumentFileManager(private val context: Context) {
             )
         }
 
+    private fun hasValidPdfHeader(file: File): Boolean = runCatching {
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(1024)
+            val read = input.read(buf)
+            if (read <= 4) return false
+            val header = String(buf, 0, read, Charsets.ISO_8859_1)
+            header.contains("%PDF-")
+        }
+    }.getOrDefault(false)
+
     suspend fun exportFileToUri(sourceFile: File, targetUri: Uri) = withContext(Dispatchers.IO) {
-        require(sourceFile.exists()) { "Source file does not exist." }
+        require(sourceFile.exists() && sourceFile.length() > 0L) { "Source file does not exist." }
         context.contentResolver.openOutputStream(targetUri)?.use { out ->
             FileInputStream(sourceFile).use { input ->
                 input.copyTo(out)
+                out.flush()
             }
         } ?: throw IllegalStateException("Unable to write to chosen export location.")
+    }
+
+    /**
+     * Saves a local file directly to the device's public Downloads/SF PDF Tools folder
+     * using zero-permission MediaStore.Downloads on Android 10+ (API 29+) and app-scoped
+     * external Downloads on older Android versions.
+     */
+    suspend fun saveFileToDeviceDownloads(
+        sourceFile: File,
+        desiredDisplayName: String = sourceFile.name,
+        mimeType: String = guessMimeType(sourceFile.extension)
+    ): SavedDeviceFileInfo = withContext(Dispatchers.IO) {
+        require(sourceFile.exists() && sourceFile.length() > 0L) { "Output file is missing or empty." }
+        val ext = sourceFile.extension.lowercase(Locale.US).ifBlank {
+            when (mimeType) {
+                "application/pdf" -> "pdf"
+                "image/png" -> "png"
+                "image/jpeg" -> "jpg"
+                else -> "bin"
+            }
+        }
+        val cleanBase = sanitizeFileName(desiredDisplayName.substringBeforeLast('.'))
+        val finalDisplayName = "$cleanBase.$ext"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, finalDisplayName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SF PDF Tools")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val insertedUri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("Unable to create file in Downloads/SF PDF Tools.")
+            try {
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    FileInputStream(sourceFile).use { input ->
+                        input.copyTo(out, bufferSize = 32 * 1024)
+                        out.flush()
+                    }
+                } ?: throw IllegalStateException("Unable to write to Downloads.")
+                val finalizeValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(insertedUri, finalizeValues, null, null)
+                val resolvedSavedName = queryDisplayName(insertedUri) ?: finalDisplayName
+                SavedDeviceFileInfo(
+                    displayName = resolvedSavedName,
+                    locationLabel = "Downloads/SF PDF Tools/$resolvedSavedName",
+                    uri = insertedUri
+                )
+            } catch (e: Exception) {
+                runCatching { resolver.delete(insertedUri, null, null) }
+                throw e
+            }
+        } else {
+            val externalBase = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: exportsDir
+            val outDir = File(externalBase, "SF PDF Tools").apply { mkdirs() }
+            val destFile = createUniqueFile(outDir, cleanBase, ext)
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                    output.flush()
+                }
+            }
+            SavedDeviceFileInfo(
+                displayName = destFile.name,
+                locationLabel = "Downloads/SF PDF Tools/${destFile.name}",
+                uri = getFileProviderUri(destFile)
+            )
+        }
     }
 
     fun queryDisplayName(uri: Uri): String? {
@@ -162,9 +291,18 @@ class DocumentFileManager(private val context: Context) {
     }
 
     fun countPdfPagesSafe(file: File, password: String = ""): Int {
-        return runCatching {
+        val fromPdfBox = runCatching {
             PDDocument.load(file, password).use { doc ->
                 max(1, doc.numberOfPages)
+            }
+        }.getOrNull()
+        if (fromPdfBox != null) return fromPdfBox
+
+        return runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    max(1, renderer.pageCount)
+                }
             }
         }.getOrDefault(1)
     }
@@ -249,6 +387,32 @@ class DocumentFileManager(private val context: Context) {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
             putExtra(Intent.EXTRA_SUBJECT, file.name)
+            clipData = ClipData.newRawUri(file.name, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun createMultiShareIntent(
+        files: List<File>,
+        mimeType: String = "*/*",
+        subject: String = files.firstOrNull()?.name ?: "SF PDF Tools Export"
+    ): Intent {
+        val validFiles = files.filter { it.exists() && it.length() > 0L }
+        require(validFiles.isNotEmpty()) { "No exported files available to share." }
+        if (validFiles.size == 1) {
+            return createShareIntent(validFiles.first(), mimeType)
+        }
+        val uris = ArrayList(validFiles.map { getFileProviderUri(it) })
+        val clip = ClipData.newRawUri(validFiles.first().name, uris.first()).apply {
+            for (i in 1 until uris.size) {
+                addItem(ClipData.Item(uris[i]))
+            }
+        }
+        return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mimeType
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            clipData = clip
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -345,3 +509,10 @@ data class ImportedFileResult(
     val sizeBytes: Long,
     val pageCount: Int
 )
+
+data class SavedDeviceFileInfo(
+    val displayName: String,
+    val locationLabel: String,
+    val uri: Uri
+)
+

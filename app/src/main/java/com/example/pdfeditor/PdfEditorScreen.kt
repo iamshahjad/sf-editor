@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Remove
@@ -64,12 +65,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfStatusBanner
+import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.pdfreader.PdfRendererEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +103,7 @@ fun PdfEditorScreen(
     onBack: () -> Unit,
     onSavedOpenReader: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val engine = remember { PdfRendererEngine(container.fileManager.tempDir) }
 
@@ -135,6 +143,7 @@ fun PdfEditorScreen(
     var isSaving by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
+    var completedExportSource by remember { mutableStateOf<ExportSource?>(null) }
 
     fun pushMutation(newList: List<PdfAnnotationElement>) {
         undoStack = (undoStack + listOf(elements)).takeLast(40)
@@ -205,6 +214,53 @@ fun PdfEditorScreen(
                     selectedElementId = newImg.id
                     activeTool = EditorTool.SELECT
                     statusBanner = "Image placed — drag to move or drag any corner handle to resize"
+                }
+            }
+        }
+    }
+
+    val changeFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            scope.launch {
+                isSaving = true
+                errorBanner = null
+                statusBanner = null
+                completedExportSource = null
+                try {
+                    val freshDoc = container.repository.importFromSafUri(uri)
+                    val freshFile = File(freshDoc.filePath)
+                    engine.close()
+                    docEntity = freshDoc
+                    sourceFile = freshFile
+                    elements = emptyList()
+                    undoStack = emptyList()
+                    redoStack = emptyList()
+                    selectedElementId = null
+                    detectedTextBlocks = emptyList()
+                    currentPage = 0
+                    zoomScale = 1.0f
+                    panOffset = Offset.Zero
+                    when (val res = engine.openPdf(freshFile)) {
+                        is PdfRendererEngine.OpenResult.Opened -> {
+                            pageCount = res.pageCount
+                            pageBitmap = engine.renderPage(0, 1280)
+                            textLayerReport = PdfEditorEngine.inspectPageTextLayer(freshFile, 0)
+                            statusBanner = "Loaded ${freshDoc.name}"
+                        }
+                        is PdfRendererEngine.OpenResult.PasswordRequired -> {
+                            errorBanner = "This PDF is password-protected. Unlock it via PDF Tools -> Unlock PDF before editing."
+                        }
+                        is PdfRendererEngine.OpenResult.Error -> {
+                            errorBanner = res.message
+                        }
+                    }
+                } catch (e: Exception) {
+                    errorBanner = e.localizedMessage ?: "Failed to load selected PDF."
+                } finally {
+                    isSaving = false
                 }
             }
         }
@@ -306,6 +362,13 @@ fun PdfEditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { changeFileLauncher.launch(arrayOf("application/pdf")) },
+                        enabled = !isSaving,
+                        modifier = Modifier.testTag("editor_change_file_btn")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = "Change File")
+                    }
                     IconButton(
                         onClick = ::undo,
                         enabled = undoStack.isNotEmpty(),
@@ -888,7 +951,16 @@ fun PdfEditorScreen(
                                     pageCount = pages
                                 )
                                 isSaving = false
-                                onSavedOpenReader(saved.id)
+                                completedExportSource = ExportSource(
+                                    title = "Edited PDF Saved",
+                                    summary = "${saved.name} • $pages page(s) • ${elements.size} edit(s)",
+                                    baseName = dest.nameWithoutExtension,
+                                    files = listOf(dest),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
                             } catch (e: Exception) {
                                 isSaving = false
                                 errorBanner = e.localizedMessage ?: "Failed to save edited PDF."
@@ -908,6 +980,15 @@ fun PdfEditorScreen(
                     }
                 }
             }
+        )
+    }
+
+    completedExportSource?.let { source ->
+        InSectionResultExportSheet(
+            source = source,
+            container = container,
+            onDismiss = { completedExportSource = null },
+            onOpenInViewer = onSavedOpenReader
         )
     }
 }

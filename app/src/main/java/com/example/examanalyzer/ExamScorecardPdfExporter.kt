@@ -406,6 +406,19 @@ object ExamScorecardPdfExporter {
         scorecard: ExamScorecard,
         items: List<ExamQuestionItem>,
         outputPngFile: File
+    ): File = exportScorecardImage(scorecard, items, outputPngFile, asJpeg = false)
+
+    suspend fun exportScorecardJpeg(
+        scorecard: ExamScorecard,
+        items: List<ExamQuestionItem>,
+        outputJpgFile: File
+    ): File = exportScorecardImage(scorecard, items, outputJpgFile, asJpeg = true)
+
+    private suspend fun exportScorecardImage(
+        scorecard: ExamScorecard,
+        items: List<ExamQuestionItem>,
+        outputFile: File,
+        asJpeg: Boolean
     ): File = withContext(Dispatchers.IO) {
         val width = 1240
         val pad = 48f
@@ -740,10 +753,15 @@ object ExamScorecardPdfExporter {
         paint.textSize = 18f
         canvas.drawText("SF PDF Tools • Offline Exam Response Sheet Analyzer", width / 2f, totalHeight - 28f, paint)
 
-        FileOutputStream(outputPngFile).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        FileOutputStream(outputFile).use { out ->
+            if (asJpeg) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            } else {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            out.flush()
         }
         bitmap.recycle()
-        outputPngFile
+        outputFile
     }
 }

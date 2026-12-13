@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
+import com.example.core.storage.ExportOutputFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -407,7 +408,59 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
         }
     }
 
-    fun exportScorecardForShare(asPng: Boolean, onReady: (File, String) -> Unit) {
+    fun exportScorecardToDevice(format: ExportOutputFormat) {
+        val state = _uiState.value
+        val scorecard = state.scorecard ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
+            try {
+                val baseName = buildExportBaseName(state)
+                val localDest = container.fileManager.createUniqueFile(
+                    container.fileManager.documentsDir,
+                    baseName,
+                    format.extension
+                )
+                val pages = when (format) {
+                    ExportOutputFormat.PDF -> ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, localDest)
+                    ExportOutputFormat.PNG -> {
+                        ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, localDest)
+                        1
+                    }
+                    ExportOutputFormat.JPEG -> {
+                        ExamScorecardPdfExporter.exportScorecardJpeg(scorecard, state.questions, localDest)
+                        1
+                    }
+                }
+                val deviceSaved = container.fileManager.saveFileToDeviceDownloads(
+                    sourceFile = localDest,
+                    desiredDisplayName = localDest.name,
+                    mimeType = format.mimeType
+                )
+                val savedDoc = container.repository.registerLocalFile(
+                    file = localDest,
+                    displayName = localDest.name,
+                    mimeType = format.mimeType,
+                    pageCount = pages
+                )
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        statusMessage = "Saved ${deviceSaved.displayName} (${format.shortLabel}) to Downloads/SF PDF Tools",
+                        lastExportedPdfDocId = if (format == ExportOutputFormat.PDF) savedDoc.id else it.lastExportedPdfDocId
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isProcessing = false,
+                        errorMessage = e.localizedMessage ?: "Failed to save scorecard (${format.shortLabel})."
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportScorecardForShare(format: ExportOutputFormat, onReady: (File, String) -> Unit) {
         val state = _uiState.value
         val scorecard = state.scorecard ?: return
         viewModelScope.launch {
@@ -415,19 +468,14 @@ class ExamAnalyzerViewModel(private val container: SfEditorContainer) : ViewMode
             try {
                 val shareDir = File(container.fileManager.tempDir, "scorecard_share").apply { mkdirs() }
                 val baseName = buildExportBaseName(state)
-                val file: File
-                val mime: String
-                if (asPng) {
-                    file = container.fileManager.createUniqueFile(shareDir, baseName, "png")
-                    ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, file)
-                    mime = "image/png"
-                } else {
-                    file = container.fileManager.createUniqueFile(shareDir, baseName, "pdf")
-                    ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, file)
-                    mime = "application/pdf"
+                val file = container.fileManager.createUniqueFile(shareDir, baseName, format.extension)
+                when (format) {
+                    ExportOutputFormat.PDF -> ExamScorecardPdfExporter.exportScorecardPdf(scorecard, state.questions, file)
+                    ExportOutputFormat.PNG -> ExamScorecardPdfExporter.exportScorecardPng(scorecard, state.questions, file)
+                    ExportOutputFormat.JPEG -> ExamScorecardPdfExporter.exportScorecardJpeg(scorecard, state.questions, file)
                 }
                 _uiState.update { it.copy(isProcessing = false) }
-                onReady(file, mime)
+                onReady(file, format.mimeType)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isProcessing = false, errorMessage = e.localizedMessage ?: "Failed to prepare scorecard for sharing.")

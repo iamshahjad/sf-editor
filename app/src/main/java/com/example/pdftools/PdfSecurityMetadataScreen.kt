@@ -74,6 +74,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.ui.theme.BrandBorderLight
@@ -854,26 +858,29 @@ fun PdfSecurityMetadataScreen(
     }
 
     completedSavedDoc?.let { savedDoc ->
-        SecurityCompletionSheet(
-            tool = tool,
-            savedDoc = savedDoc,
-            onOpenView = {
+        val outFile = File(savedDoc.filePath)
+        val successTitle = when (tool) {
+            SecurityMetadataTool.LOCK_PDF -> "PDF Password Protected"
+            SecurityMetadataTool.UNLOCK_PDF -> "PDF Unlocked Successfully"
+            SecurityMetadataTool.EDIT_METADATA -> "PDF Metadata Updated"
+        }
+        InSectionResultExportSheet(
+            source = ExportSource(
+                title = successTitle,
+                summary = "${savedDoc.name} • ${savedDoc.pageCount} page(s)",
+                baseName = outFile.nameWithoutExtension,
+                files = listOf(outFile),
+                sourceKind = ExportSourceKind.PDF,
+                defaultFormat = ExportOutputFormat.PDF,
+                savedDocumentId = savedDoc.id,
+                pageCount = savedDoc.pageCount,
+                pdfPassword = if (tool == SecurityMetadataTool.LOCK_PDF) lockPassword else null
+            ),
+            container = container,
+            onDismiss = { completedSavedDoc = null },
+            onOpenInViewer = { id ->
                 completedSavedDoc = null
-                onOpenReader(savedDoc.id)
-            },
-            onShare = {
-                val outFile = File(savedDoc.filePath)
-                if (outFile.exists()) {
-                    val shareIntent = container.fileManager.createShareIntent(outFile, "application/pdf")
-                    val chooser = Intent.createChooser(shareIntent, "Share ${savedDoc.name}").apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(chooser)
-                }
-            },
-            onDone = {
-                completedSavedDoc = null
-                onBack()
+                onOpenReader(id)
             }
         )
     }

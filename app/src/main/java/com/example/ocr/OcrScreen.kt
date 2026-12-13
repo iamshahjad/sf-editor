@@ -60,6 +60,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
+import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.SfPrivacyPill
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.rememberSingleImagePicker
@@ -87,6 +91,7 @@ fun OcrScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
+    var completedExportSource by remember { mutableStateOf<ExportSource?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -292,6 +297,17 @@ fun OcrScreen(
                             out.writeText(extractedText, Charsets.UTF_8)
                             container.repository.registerLocalFile(out, out.name, "text/plain", 1)
                             statusBanner = "Exported OCR text to ${out.name}"
+                            completedExportSource = ExportSource(
+                                title = "OCR Text Ready (.txt)",
+                                summary = "${extractedText.length} characters • ${out.name}",
+                                baseName = out.nameWithoutExtension,
+                                files = listOf(out),
+                                sourceKind = ExportSourceKind.OTHER_FILE,
+                                defaultFormat = ExportOutputFormat.PDF,
+                                savedDocumentId = null,
+                                pageCount = 1,
+                                nativeMimeType = "text/plain"
+                            )
                         }
                     },
                     modifier = Modifier
@@ -319,7 +335,16 @@ fun OcrScreen(
                             val pages = OcrEngine.createSearchablePdf(lastOcrPages, out)
                             val doc = container.repository.registerLocalFile(out, out.name, "application/pdf", pages)
                             statusBanner = "Created Searchable PDF (${doc.name})"
-                            onOpenDocument(doc.id)
+                            completedExportSource = ExportSource(
+                                title = "Searchable PDF Ready",
+                                summary = "${doc.name} • $pages page(s) with embedded text layer",
+                                baseName = out.nameWithoutExtension,
+                                files = listOf(out),
+                                sourceKind = ExportSourceKind.PDF,
+                                defaultFormat = ExportOutputFormat.PDF,
+                                savedDocumentId = doc.id,
+                                pageCount = pages
+                            )
                         } catch (e: Exception) {
                             errorBanner = e.localizedMessage ?: "Failed to build searchable PDF."
                         } finally {
@@ -364,5 +389,14 @@ fun OcrScreen(
                 }
             }
         }
+    }
+
+    completedExportSource?.let { source ->
+        InSectionResultExportSheet(
+            source = source,
+            container = container,
+            onDismiss = { completedExportSource = null },
+            onOpenInViewer = onOpenDocument
+        )
     }
 }

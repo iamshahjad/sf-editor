@@ -8,6 +8,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
 import com.example.ocr.OcrEngine
 import com.example.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +58,7 @@ data class ScannerUiState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val lastSavedDocument: DocumentEntity? = null,
+    val lastExportSource: ExportSource? = null,
     val previewRevision: Int = 0
 )
 
@@ -213,7 +217,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
     }
 
     fun clearSavedDocumentEvent() {
-        _uiState.update { it.copy(lastSavedDocument = null) }
+        _uiState.update { it.copy(lastSavedDocument = null, lastExportSource = null) }
     }
 
     fun onCapturedFile(rawFile: File) {
@@ -560,6 +564,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                 val pageSizes = pages.map { it.adjustments.pageSize }
 
                 var savedEntity: DocumentEntity? = null
+                var exportSource: ExportSource? = null
                 var statusMsg = ""
                 try {
                     if (format == ExportFormat.PDF) {
@@ -582,7 +587,18 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                             pageCount = pageCount
                         )
                         statusMsg = "Saved PDF (${savedEntity.name})"
+                        exportSource = ExportSource(
+                            title = "Scan Ready to Save & Share",
+                            summary = "${savedEntity.name} • $pageCount page(s)",
+                            baseName = destPdf.nameWithoutExtension,
+                            files = listOf(destPdf),
+                            sourceKind = ExportSourceKind.PDF,
+                            defaultFormat = ExportOutputFormat.PDF,
+                            savedDocumentId = savedEntity.id,
+                            pageCount = pageCount
+                        )
                     } else {
+                        val savedFiles = mutableListOf<File>()
                         bitmaps.forEachIndexed { idx, bmp ->
                             val name = if (bitmaps.size == 1) docBaseName else "${docBaseName}_p${idx + 1}"
                             val dest = container.fileManager.createUniqueFile(
@@ -591,6 +607,7 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                                 format.extension
                             )
                             ImageProcessingEngine.exportBitmapToFormat(bmp, dest, format, quality)
+                            savedFiles.add(dest)
                             savedEntity = container.repository.registerLocalFile(
                                 file = dest,
                                 displayName = dest.name,
@@ -599,6 +616,20 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                             )
                         }
                         statusMsg = "Saved ${bitmaps.size} ${format.label} file(s) to Documents"
+                        val defaultFmt = when (format) {
+                            ExportFormat.PNG -> ExportOutputFormat.PNG
+                            else -> ExportOutputFormat.JPEG
+                        }
+                        exportSource = ExportSource(
+                            title = "Scan Ready to Save & Share",
+                            summary = "${savedFiles.size} scanned page(s) • ${format.label}",
+                            baseName = docBaseName,
+                            files = savedFiles,
+                            sourceKind = ExportSourceKind.IMAGES,
+                            defaultFormat = defaultFmt,
+                            savedDocumentId = null,
+                            pageCount = savedFiles.size
+                        )
                     }
                 } finally {
                     bitmaps.forEach { if (!it.isRecycled) it.recycle() }
@@ -608,7 +639,8 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                     it.copy(
                         isProcessing = false,
                         statusMessage = statusMsg,
-                        lastSavedDocument = savedEntity
+                        lastSavedDocument = savedEntity,
+                        lastExportSource = exportSource
                     )
                 }
             } catch (e: Exception) {

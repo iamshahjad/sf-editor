@@ -7,6 +7,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.storage.ExportOutputFormat
+import com.example.core.storage.ExportSource
+import com.example.core.storage.ExportSourceKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,9 +37,11 @@ data class ExamImageStudioUiState(
     val isProcessing: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val processedPreviewFile: File? = null,
     val savedImageFile: File? = null,
     val savedImageDoc: DocumentEntity? = null,
-    val savedSheetPdfDoc: DocumentEntity? = null
+    val savedSheetPdfDoc: DocumentEntity? = null,
+    val sheetExportSource: ExportSource? = null
 )
 
 class ExamImageStudioViewModel(
@@ -297,12 +302,22 @@ class ExamImageStudioViewModel(
                     displayName = pdfFile.name,
                     mimeType = "application/pdf",
                     pageCount = 1
-                )
-            }.onSuccess { doc ->
+                ) to pdfFile
+            }.onSuccess { (doc, pdfFile) ->
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
                         savedSheetPdfDoc = doc,
+                        sheetExportSource = ExportSource(
+                            title = "Printable Passport Sheet Ready",
+                            summary = "${doc.name} • ${layout.label}",
+                            baseName = pdfFile.nameWithoutExtension,
+                            files = listOf(pdfFile),
+                            sourceKind = ExportSourceKind.PDF,
+                            defaultFormat = ExportOutputFormat.PDF,
+                            savedDocumentId = doc.id,
+                            pageCount = 1
+                        ),
                         statusMessage = "Printable PDF sheet saved: ${doc.name}"
                     )
                 }
@@ -317,8 +332,24 @@ class ExamImageStudioViewModel(
         }
     }
 
+    fun dismissSheetExport() {
+        _uiState.update { it.copy(sheetExportSource = null) }
+    }
+
     fun dismissBanner() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    fun suggestedBaseName(): String {
+        val cfg = _uiState.value.config
+        val res = _uiState.value.processedResult
+        val dim = if (res != null) "${res.widthPx}x${res.heightPx}" else "${cfg.targetWidthPx}x${cfg.targetHeightPx}"
+        return when (cfg.toolType) {
+            ExamImageToolType.PHOTO_RESIZER -> "ExamPhoto_$dim"
+            ExamImageToolType.SIGNATURE_RESIZER -> "Signature_$dim"
+            ExamImageToolType.THUMB_RESIZER -> "${cfg.thumbSide.fileTag}_$dim"
+            ExamImageToolType.PASSPORT_PHOTO_MAKER -> "PassportPhoto_$dim"
+        }
     }
 
     private fun reprocessCurrentBitmap() {
@@ -328,14 +359,24 @@ class ExamImageStudioViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
             runCatching {
-                withContext(Dispatchers.Default) {
+                val processed = withContext(Dispatchers.Default) {
                     ExamImageProcessor.processImage(src, cfg)
                 }
-            }.onSuccess { processed ->
+                val previewFile = withContext(Dispatchers.IO) {
+                    val f = File(
+                        container.fileManager.tempDir,
+                        "exam_live_${cfg.toolType.name.lowercase()}_${System.currentTimeMillis()}.jpg"
+                    )
+                    FileOutputStream(f).use { it.write(processed.jpegBytes) }
+                    f
+                }
+                processed to previewFile
+            }.onSuccess { (processed, previewFile) ->
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        processedResult = processed
+                        processedResult = processed,
+                        processedPreviewFile = previewFile
                     )
                 }
             }.onFailure { err ->
