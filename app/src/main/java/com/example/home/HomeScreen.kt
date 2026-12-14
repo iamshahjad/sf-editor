@@ -36,15 +36,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.CallMerge
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.DynamicForm
@@ -66,7 +69,9 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.TipsAndUpdates
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Card
@@ -98,13 +103,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,9 +151,17 @@ import com.example.ui.theme.HeroLavenderBorder
 import com.example.ui.theme.HeroLavenderEnd
 import com.example.ui.theme.HeroLavenderMid
 import com.example.ui.theme.HeroLavenderStart
+import com.example.ui.theme.HeroNavyTitle
+import com.example.ui.theme.HeroOrbitLilac
 import com.example.ui.theme.HeroRadialVioletGlow
 import com.example.ui.theme.HeroScanBtnBg
 import com.example.ui.theme.HeroScanBtnBorder
+import com.example.ui.theme.HeroSlateSubtitle
+import com.example.ui.theme.HeroToolkitBgEnd
+import com.example.ui.theme.HeroToolkitBgStart
+import com.example.ui.theme.HeroToolkitBorder
+import com.example.ui.theme.HeroVioletEnd
+import com.example.ui.theme.HeroVioletStart
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SecurityActionPurple
@@ -633,7 +649,8 @@ fun HomeScreen(
 }
 
 private data class HeroSlideContent(
-    val title: String,
+    val line1: String,
+    val line2: String,
     val subtitle: String
 )
 
@@ -647,15 +664,18 @@ private fun DocumentScannerHeroBanner(
     val slides = remember {
         listOf(
             HeroSlideContent(
-                title = "Smart Document Studio",
-                subtitle = "Scan paper docs, ID cards & QR codes into clean PDFs instantly."
-            ),
-            HeroSlideContent(
-                title = "All-in-One PDF Toolkit",
+                line1 = "All-in-One",
+                line2 = "PDF Toolkit",
                 subtitle = "Merge, split, compress, sign & fill forms offline with zero limits."
             ),
             HeroSlideContent(
-                title = "Exam & Student Ready",
+                line1 = "Smart Document",
+                line2 = "Studio",
+                subtitle = "Scan paper docs, ID cards & QR codes into clean PDFs instantly."
+            ),
+            HeroSlideContent(
+                line1 = "Exam & Student",
+                line2 = "Ready",
                 subtitle = "Resize photos, signatures & evaluate OMR sheets accurately."
             )
         )
@@ -664,14 +684,14 @@ private fun DocumentScannerHeroBanner(
     var currentSlide by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(3_000L)
+            delay(5_000L)
             currentSlide = (currentSlide + 1) % slides.size
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "lavender_studio_hero")
+    val infiniteTransition = rememberInfiniteTransition(label = "all_in_one_toolkit_hero")
 
-    // Softly pulsing dot in the status badge
+    // Softly pulsing purple dot in the status badge
     val dotPulseScale by infiniteTransition.animateFloat(
         initialValue = 0.85f,
         targetValue = 1.25f,
@@ -682,7 +702,7 @@ private fun DocumentScannerHeroBanner(
         label = "dot_pulse_scale"
     )
     val dotPulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.6f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
@@ -691,48 +711,39 @@ private fun DocumentScannerHeroBanner(
         label = "dot_pulse_alpha"
     )
 
-    // Continuous laser scan sweep across the document illustration
-    val scanLineProgress by infiniteTransition.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "scan_line_sweep"
-    )
-
-    // Staggered gentle floating offsets for the 4 badges
+    // Subtle 3D float animations for the document and 5 mini tool chips
     val floatA by infiniteTransition.animateFloat(
-        initialValue = -3.5f,
-        targetValue = 3.5f,
+        initialValue = -2.5f,
+        targetValue = 2.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "float_badge_a"
+        label = "float_chip_a"
     )
     val floatB by infiniteTransition.animateFloat(
-        initialValue = 3.5f,
-        targetValue = -3.5f,
+        initialValue = 2.5f,
+        targetValue = -2.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2300, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "float_badge_b"
+        label = "float_chip_b"
     )
 
-    val cardBorderColor = if (isDarkSurface) BrandDarkBorder else HeroCardBorder
-    val pillBorderColor = if (isDarkSurface) BrandDarkBorder else HeroLavenderBorder
+    val cardBorderColor = if (isDarkSurface) BrandDarkBorder else HeroToolkitBorder
+    val pillBorderColor = if (isDarkSurface) BrandDarkBorder else HeroToolkitBorder
     val pillBgColor = if (isDarkSurface) BrandDarkSurface else PureWhite
-    val primaryHeadingColor = if (isDarkSurface) BrandDarkTextPrimary else HeroDarkPurpleText
-    val secondarySubtitleColor = if (isDarkSurface) BrandDarkTextSecondary else HeroDarkPurpleText.copy(alpha = 0.78f)
+    val line1Color = if (isDarkSurface) BrandDarkTextPrimary else HeroNavyTitle
+    val subtitleColor = if (isDarkSurface) BrandDarkTextSecondary else HeroSlateSubtitle
     val badgeTextColor = if (isDarkSurface) BrandDarkPrimary else HeroDarkPurpleText
+    val dividerColor = if (isDarkSurface) BrandDarkBorder else HeroToolkitBorder
+    val accentPurple = if (isDarkSurface) BrandDarkPrimary else HeroVioletStart
 
     Card(
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.2.dp, cardBorderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, cardBorderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         modifier = Modifier
             .fillMaxWidth()
@@ -742,79 +753,133 @@ private fun DocumentScannerHeroBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBehind {
-                    val cornerPx = 22.dp.toPx()
+                    val cornerPx = 24.dp.toPx()
                     if (isDarkSurface) {
-                        // Dark mode radiant plum-violet studio backdrop
+                        // Dark mode glassmorphic lavender-charcoal surface with soft wave accents
                         drawRect(
                             brush = Brush.linearGradient(
                                 colors = listOf(
                                     BrandDarkSurface,
                                     BrandDarkSurfaceVariant,
-                                    BrandDarkPrimaryContainer.copy(alpha = 0.75f)
+                                    BrandDarkPrimaryContainer.copy(alpha = 0.65f)
                                 ),
                                 start = Offset.Zero,
                                 end = Offset(size.width, size.height)
                             )
                         )
+                        val wavePath = Path().apply {
+                            moveTo(0f, size.height * 0.78f)
+                            quadraticTo(
+                                size.width * 0.35f, size.height * 0.62f,
+                                size.width * 0.72f, size.height * 0.74f
+                            )
+                            quadraticTo(
+                                size.width * 0.88f, size.height * 0.80f,
+                                size.width, size.height * 0.66f
+                            )
+                            lineTo(size.width, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(
+                            path = wavePath,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    HeroVioletStart.copy(alpha = 0.06f),
+                                    HeroOrbitLilac.copy(alpha = 0.14f)
+                                )
+                            )
+                        )
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HeroRadialVioletGlow.copy(alpha = 0.24f),
+                                    HeroOrbitLilac.copy(alpha = 0.22f),
                                     Color.Transparent
                                 ),
-                                center = Offset(size.width * 0.80f, size.height * 0.42f),
-                                radius = size.width * 0.56f
+                                center = Offset(size.width * 0.78f, size.height * 0.42f),
+                                radius = (size.width * 0.45f).coerceAtLeast(1f)
                             ),
-                            radius = size.width * 0.56f,
-                            center = Offset(size.width * 0.80f, size.height * 0.42f)
-                        )
-                        drawRoundRect(
-                            color = PureWhite.copy(alpha = 0.08f),
-                            topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                            size = Size(
-                                (size.width - 2.dp.toPx()).coerceAtLeast(0f),
-                                (size.height - 2.dp.toPx()).coerceAtLeast(0f)
-                            ),
-                            cornerRadius = CornerRadius(cornerPx, cornerPx),
-                            style = Stroke(width = 1.dp.toPx())
+                            radius = (size.width * 0.45f).coerceAtLeast(1f),
+                            center = Offset(size.width * 0.78f, size.height * 0.42f)
                         )
                     } else {
-                        // 1. Vibrant multi-stop lavender-orchid-periwinkle diagonal base gradient
+                        // 1. Soft lavender-to-white glassmorphic gradient (#F4EBFF -> #FAF6FF)
                         drawRect(
                             brush = Brush.linearGradient(
-                                colors = listOf(
-                                    HeroLavenderStart,
-                                    HeroLavenderMid,
-                                    HeroLavenderEnd
-                                ),
-                                start = Offset.Zero,
+                                colors = listOf(HeroToolkitBgStart, HeroToolkitBgEnd),
+                                start = Offset(0f, 0f),
                                 end = Offset(size.width, size.height)
                             )
                         )
-                        // 2. Warm luminous violet radial glow behind the right document illustration
-                        val violetCenter = Offset(size.width * 0.80f, size.height * 0.42f)
-                        val violetRadius = (size.width * 0.58f).coerceAtLeast(1f)
+                        // 2. Soft background wave accent 1 (sweeping across right/bottom)
+                        val backWave = Path().apply {
+                            moveTo(0f, size.height * 0.70f)
+                            quadraticTo(
+                                size.width * 0.30f, size.height * 0.56f,
+                                size.width * 0.64f, size.height * 0.68f
+                            )
+                            quadraticTo(
+                                size.width * 0.86f, size.height * 0.75f,
+                                size.width, size.height * 0.56f
+                            )
+                            lineTo(size.width, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(
+                            path = backWave,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    HeroToolkitBorder.copy(alpha = 0.42f),
+                                    HeroLavenderMid.copy(alpha = 0.28f),
+                                    PureWhite.copy(alpha = 0.35f)
+                                ),
+                                start = Offset(0f, size.height * 0.55f),
+                                end = Offset(size.width, size.height)
+                            )
+                        )
+                        // 3. Soft background wave accent 2 (upper-right glass ribbon)
+                        val topWave = Path().apply {
+                            moveTo(size.width * 0.42f, 0f)
+                            quadraticTo(
+                                size.width * 0.68f, size.height * 0.16f,
+                                size.width, size.height * 0.08f
+                            )
+                            lineTo(size.width, 0f)
+                            close()
+                        }
+                        drawPath(
+                            path = topWave,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    HeroToolkitBorder.copy(alpha = 0.55f)
+                                )
+                            )
+                        )
+                        // 4. Luminous violet ambient glow behind the 3D graphic on the right
+                        val glowCenter = Offset(size.width * 0.77f, size.height * 0.40f)
+                        val glowRadius = (size.width * 0.46f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HeroRadialVioletGlow.copy(alpha = 0.44f),
-                                    HeroLavenderEnd.copy(alpha = 0.18f),
+                                    HeroOrbitLilac.copy(alpha = 0.34f),
+                                    HeroToolkitBorder.copy(alpha = 0.18f),
                                     Color.Transparent
                                 ),
-                                center = violetCenter,
-                                radius = violetRadius
+                                center = glowCenter,
+                                radius = glowRadius
                             ),
-                            radius = violetRadius,
-                            center = violetCenter
+                            radius = glowRadius,
+                            center = glowCenter
                         )
-                        // 3. Soft pearl-white highlight glow near top-left
-                        val pearlCenter = Offset(size.width * 0.14f, size.height * 0.08f)
-                        val pearlRadius = (size.width * 0.56f).coerceAtLeast(1f)
+                        // 5. Soft pearl highlight top-left + subtle inner glass sheen rim
+                        val pearlCenter = Offset(size.width * 0.12f, size.height * 0.10f)
+                        val pearlRadius = (size.width * 0.48f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    PureWhite.copy(alpha = 0.80f),
-                                    PureWhite.copy(alpha = 0.24f),
+                                    PureWhite.copy(alpha = 0.78f),
                                     Color.Transparent
                                 ),
                                 center = pearlCenter,
@@ -823,30 +888,9 @@ private fun DocumentScannerHeroBanner(
                             radius = pearlRadius,
                             center = pearlCenter
                         )
-                        // 4. Subtle diagonal top inner sheen
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    PureWhite.copy(alpha = 0.36f),
-                                    PureWhite.copy(alpha = 0.08f),
-                                    Color.Transparent
-                                ),
-                                start = Offset(0f, 0f),
-                                end = Offset(size.width * 0.42f, size.height * 0.46f)
-                            )
-                        )
-                        // 5. Crisp subtle inner luminous rim sheen
                         val inset = 1.dp.toPx()
                         drawRoundRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    PureWhite.copy(alpha = 0.72f),
-                                    PureWhite.copy(alpha = 0.18f),
-                                    HeroRadialVioletGlow.copy(alpha = 0.22f)
-                                ),
-                                start = Offset.Zero,
-                                end = Offset(size.width, size.height)
-                            ),
+                            color = PureWhite.copy(alpha = 0.70f),
                             topLeft = Offset(inset, inset),
                             size = Size(
                                 (size.width - inset * 2f).coerceAtLeast(0f),
@@ -860,10 +904,10 @@ private fun DocumentScannerHeroBanner(
                         )
                     }
                 }
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Top Status Row: Offline Pill (left) + 3-Dot Slide Indicator (right)
+            // 1. Top Row: Compact White Pill Badge (left) + 3-Dot Carousel Indicator (right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -873,15 +917,15 @@ private fun DocumentScannerHeroBanner(
                     shape = RoundedCornerShape(999.dp),
                     color = pillBgColor,
                     border = BorderStroke(0.8.dp, pillBorderColor),
-                    shadowElevation = 1.dp
+                    shadowElevation = 2.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
-                            modifier = Modifier.size(10.dp),
+                            modifier = Modifier.size(9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -890,30 +934,36 @@ private fun DocumentScannerHeroBanner(
                                     .graphicsLayer {
                                         scaleX = dotPulseScale
                                         scaleY = dotPulseScale
-                                        alpha = dotPulseAlpha * 0.35f
+                                        alpha = dotPulseAlpha * 0.32f
                                     }
                                     .clip(CircleShape)
-                                    .background(SecurityActionPurple)
+                                    .background(HeroVioletStart)
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(5.5.dp)
                                     .graphicsLayer { alpha = dotPulseAlpha }
                                     .clip(CircleShape)
-                                    .background(SecurityActionPurple)
+                                    .background(HeroVioletStart)
                             )
                         }
                         Text(
                             text = "100% Offline • On-Device",
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = badgeTextColor,
                             maxLines = 1
                         )
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "On-device security verified",
+                            tint = accentPurple,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
                 }
 
-                // 3-Dot Slide Indicator synced with rotating slides
+                // Existing 3-Dot/Pill Carousel Indicator
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -932,8 +982,8 @@ private fun DocumentScannerHeroBanner(
                                 .width(dotWidth)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isActive) SecurityActionPurple
-                                    else SecurityActionPurple.copy(alpha = 0.28f)
+                                    if (isActive) HeroVioletStart
+                                    else HeroVioletStart.copy(alpha = 0.25f)
                                 )
                                 .clickable { currentSlide = index }
                         )
@@ -941,252 +991,456 @@ private fun DocumentScannerHeroBanner(
                 }
             }
 
-            // 2. Middle 2-Column Content (~60% rotating copy | ~40% animated document studio illustration)
+            // 2. Middle Section: Two-Column Layout (Left Content + Right 3D Graphic)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Left Column (~60%): Smoothly cross-fading title & subtitle
-                Crossfade(
-                    targetState = currentSlide,
-                    animationSpec = tween(durationMillis = 420),
-                    label = "hero_slide_crossfade",
-                    modifier = Modifier
-                        .weight(0.58f)
-                        .heightIn(min = 104.dp)
-                ) { slideIdx ->
-                    val slide = slides[slideIdx]
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                // Left Column: Headline + Curved Swoop + Subtitle + Feature Badges Row
+                Column(
+                    modifier = Modifier.weight(0.54f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Crossfade(
+                        targetState = currentSlide,
+                        animationSpec = tween(durationMillis = 360),
+                        label = "hero_toolkit_slide_crossfade"
+                    ) { slideIdx ->
+                        val slide = slides[slideIdx]
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = slide.line1,
+                                fontSize = 22.sp,
+                                lineHeight = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = line1Color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = slide.line2,
+                                style = TextStyle(
+                                    brush = Brush.horizontalGradient(
+                                        colors = if (isDarkSurface) {
+                                            listOf(BrandDarkPrimary, HeroOrbitLilac)
+                                        } else {
+                                            listOf(HeroVioletStart, HeroVioletEnd)
+                                        }
+                                    ),
+                                    fontSize = 24.sp,
+                                    lineHeight = 26.sp,
+                                    fontWeight = FontWeight.Black
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            // Graceful curved purple wave underline swoop directly underneath Line 2
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.84f)
+                                    .height(7.dp)
+                            ) {
+                                val w = size.width
+                                val h = size.height
+                                val swoopPath = Path().apply {
+                                    moveTo(2f, h * 0.72f)
+                                    quadraticTo(w * 0.44f, -h * 0.18f, w - 2f, h * 0.52f)
+                                }
+                                // Soft glow stroke behind swoop
+                                drawPath(
+                                    path = swoopPath,
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            HeroVioletStart.copy(alpha = 0.28f),
+                                            HeroOrbitLilac.copy(alpha = 0.16f)
+                                        )
+                                    ),
+                                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                                // Crisp curved violet swoop
+                                drawPath(
+                                    path = swoopPath,
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(HeroVioletStart, HeroVioletEnd, HeroOrbitLilac)
+                                    ),
+                                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = slide.subtitle,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.5.sp,
+                                color = subtitleColor,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Compact Feature Badges Row: Fast | Secure | Offline
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = slide.title,
-                            fontSize = 20.sp,
-                            lineHeight = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = primaryHeadingColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                        HeroFeatureMicroBadge(
+                            icon = Icons.Filled.Bolt,
+                            label = "Fast",
+                            iconTint = accentPurple,
+                            textColor = subtitleColor
                         )
-                        Text(
-                            text = slide.subtitle,
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.5.sp,
-                            color = secondarySubtitleColor,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(10.dp)
+                                .background(dividerColor)
+                        )
+                        HeroFeatureMicroBadge(
+                            icon = Icons.Filled.VerifiedUser,
+                            label = "Secure",
+                            iconTint = accentPurple,
+                            textColor = subtitleColor
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(10.dp)
+                                .background(dividerColor)
+                        )
+                        HeroFeatureMicroBadge(
+                            icon = Icons.Filled.WifiOff,
+                            label = "Offline",
+                            iconTint = accentPurple,
+                            textColor = subtitleColor
                         )
                     }
                 }
 
-                // Right Column (~40%): Tilted Document Illustration + Laser Sweep + 4 Floating Pill Badges
+                // Right Column: 3D Translucent Lavender/White Document + Glowing Orbital Torus Ring + 5 Floating Mini Chips
                 Box(
                     modifier = Modifier
-                        .weight(0.42f)
-                        .height(126.dp),
+                        .weight(0.46f)
+                        .height(132.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Tilted Purple-Outlined Document Illustration with Laser Sweep
+                    // Layer 1 (Back): Rear arc of the glowing purple 3D orbital torus ring
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val ringW = size.width * 0.86f
+                        val ringH = size.height * 0.34f
+                        val topLeft = Offset((size.width - ringW) / 2f, (size.height - ringH) / 2f + 4.dp.toPx())
+                        rotate(degrees = -18f, pivot = center) {
+                            // Outer glow
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        HeroOrbitLilac.copy(alpha = 0.25f),
+                                        HeroVioletStart.copy(alpha = 0.32f),
+                                        HeroVioletEnd.copy(alpha = 0.22f)
+                                    )
+                                ),
+                                startAngle = 180f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(ringW, ringH),
+                                style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            // Rear torus body
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        HeroOrbitLilac.copy(alpha = 0.65f),
+                                        HeroVioletStart.copy(alpha = 0.72f),
+                                        HeroOrbitLilac.copy(alpha = 0.55f)
+                                    )
+                                ),
+                                startAngle = 180f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(ringW, ringH),
+                                style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Layer 2 (Middle): Tilted 3D Translucent Lavender/White Glass Document
                     Box(
                         modifier = Modifier
-                            .size(width = 78.dp, height = 96.dp)
-                            .graphicsLayer { rotationZ = -6f }
+                            .size(width = 66.dp, height = 82.dp)
+                            .graphicsLayer {
+                                rotationZ = -7f
+                                translationY = floatA * 0.6f
+                            }
                     ) {
+                        // 3D depth back sheet
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(x = 4.dp, y = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isDarkSurface) BrandDarkPrimaryContainer.copy(alpha = 0.55f)
+                                    else HeroToolkitBorder.copy(alpha = 0.80f)
+                                )
+                        )
+                        // Main translucent glassmorphic lavender/white page
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isDarkSurface) BrandDarkSurface else PureWhite,
-                            border = BorderStroke(1.6.dp, SecurityActionPurple),
-                            shadowElevation = 4.dp,
+                            color = Color.Transparent,
+                            border = BorderStroke(
+                                width = 1.4.dp,
+                                brush = Brush.linearGradient(
+                                    colors = if (isDarkSurface) {
+                                        listOf(HeroOrbitLilac.copy(alpha = 0.75f), HeroVioletStart)
+                                    } else {
+                                        listOf(PureWhite, HeroOrbitLilac.copy(alpha = 0.85f), HeroVioletStart.copy(alpha = 0.75f))
+                                    }
+                                )
+                            ),
+                            shadowElevation = 5.dp,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 9.dp, vertical = 9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = if (isDarkSurface) {
+                                                listOf(
+                                                    BrandDarkSurface.copy(alpha = 0.94f),
+                                                    BrandDarkSurfaceVariant.copy(alpha = 0.86f)
+                                                )
+                                            } else {
+                                                listOf(
+                                                    PureWhite.copy(alpha = 0.96f),
+                                                    HeroToolkitBgStart.copy(alpha = 0.88f)
+                                                )
+                                            }
+                                        )
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.5.dp)
+                            ) {
+                                // Vibrant Purple PDF label pill + header bar
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    // Top PDF tag + mini bar
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = SecurityActionPurple
-                                        ) {
-                                            Text(
-                                                text = "PDF",
-                                                color = PureWhite,
-                                                fontSize = 7.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(
+                                                Brush.horizontalGradient(listOf(HeroVioletStart, HeroVioletEnd))
                                             )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(4.dp)
-                                                .clip(CircleShape)
-                                                .background(SecurityActionPurple.copy(alpha = 0.25f))
+                                            .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
+                                    ) {
+                                        Text(
+                                            text = "PDF",
+                                            color = PureWhite,
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
-                                    Spacer(Modifier.height(2.dp))
-                                    // Horizontal document text lines
-                                    val lineWidths = listOf(1f, 0.84f, 0.94f, 0.72f, 0.62f)
-                                    lineWidths.forEach { frac ->
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(frac)
-                                                .height(4.dp)
-                                                .clip(CircleShape)
-                                                .background(SecurityActionPurple.copy(alpha = 0.22f))
-                                        )
-                                    }
-                                }
-
-                                // Sweeping Glowing Purple Horizontal Scanning Laser Line
-                                Canvas(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                ) {
-                                    val yPos = size.height * scanLineProgress
-                                    val trailHeight = 20.dp.toPx()
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                SecurityActionPurple.copy(alpha = 0.26f)
-                                            ),
-                                            startY = (yPos - trailHeight).coerceAtLeast(0f),
-                                            endY = yPos
-                                        ),
-                                        topLeft = Offset(0f, (yPos - trailHeight).coerceAtLeast(0f)),
-                                        size = Size(size.width, trailHeight.coerceAtMost(yPos))
-                                    )
-                                    // Soft glow behind laser line
-                                    drawLine(
-                                        color = SecurityActionPurple.copy(alpha = 0.35f),
-                                        start = Offset(4.dp.toPx(), yPos),
-                                        end = Offset(size.width - 4.dp.toPx(), yPos),
-                                        strokeWidth = 5.dp.toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                    // Sharp glowing laser beam
-                                    drawLine(
-                                        color = SecurityActionPurple,
-                                        start = Offset(4.dp.toPx(), yPos),
-                                        end = Offset(size.width - 4.dp.toPx(), yPos),
-                                        strokeWidth = 2.dp.toPx(),
-                                        cap = StrokeCap.Round
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(3.5.dp)
+                                            .clip(CircleShape)
+                                            .background(HeroVioletStart.copy(alpha = 0.24f))
                                     )
                                 }
-                            }
-                        }
-
-                        // Corner Checkmark Badge
-                        Surface(
-                            shape = CircleShape,
-                            color = SecurityActionPurple,
-                            border = BorderStroke(1.5.dp, PureWhite),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .align(Alignment.BottomEnd)
-                                .offset(x = 5.dp, y = 5.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Verified offline document",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(13.dp)
-                                )
+                                Spacer(Modifier.height(1.dp))
+                                // Faint translucent lavender document lines
+                                val docLines = listOf(1f, 0.82f, 0.92f, 0.70f, 0.56f)
+                                docLines.forEach { frac ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .height(3.5.dp)
+                                            .clip(CircleShape)
+                                            .background(HeroVioletStart.copy(alpha = 0.19f))
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // 4 Compact Floating White/Lavender Pill Badges around the document
-                    FloatingHeroPillBadge(
-                        text = "SCAN",
+                    // Layer 3 (Front): Foreground glowing arc of the 3D orbital torus ring wrapping over the document
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val ringW = size.width * 0.86f
+                        val ringH = size.height * 0.34f
+                        val topLeft = Offset((size.width - ringW) / 2f, (size.height - ringH) / 2f + 4.dp.toPx())
+                        rotate(degrees = -18f, pivot = center) {
+                            // Soft glowing violet halo
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        HeroVioletStart.copy(alpha = 0.26f),
+                                        HeroOrbitLilac.copy(alpha = 0.42f),
+                                        HeroVioletEnd.copy(alpha = 0.30f)
+                                    )
+                                ),
+                                startAngle = 0f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(ringW, ringH),
+                                style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            // Glossy 3D torus foreground rim
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(HeroVioletStart, HeroOrbitLilac, HeroVioletEnd)
+                                ),
+                                startAngle = 0f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(ringW, ringH),
+                                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            // Thin white specular sheen along torus crest
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        PureWhite.copy(alpha = 0.85f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                startAngle = 24f,
+                                sweepAngle = 132f,
+                                useCenter = false,
+                                topLeft = Offset(topLeft.x, topLeft.y - 1.dp.toPx()),
+                                size = Size(ringW, ringH),
+                                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Layer 4 (Top): 5 Floating Mini Rounded White Chips/Tiles with Icons & Labels
+                    FloatingHeroChipTile(
+                        icon = Icons.AutoMirrored.Filled.CallMerge,
+                        label = "Merge",
                         isDarkSurface = isDarkSurface,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset(x = 0.dp, y = (2f + floatA).dp)
+                            .offset(x = (-2).dp, y = (1f + floatA).dp)
                     )
-                    FloatingHeroPillBadge(
-                        text = "EDIT",
+                    FloatingHeroChipTile(
+                        icon = Icons.Filled.ContentCut,
+                        label = "Split",
                         isDarkSurface = isDarkSurface,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = 0.dp, y = (6f + floatB).dp)
+                            .offset(x = 2.dp, y = (2f + floatB).dp)
                     )
-                    FloatingHeroPillBadge(
-                        text = "OCR",
+                    FloatingHeroChipTile(
+                        icon = Icons.Filled.Compress,
+                        label = "Compress",
+                        isDarkSurface = isDarkSurface,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .offset(x = 3.dp, y = (10f + floatA * 0.8f).dp)
+                    )
+                    FloatingHeroChipTile(
+                        icon = Icons.Filled.Draw,
+                        label = "Sign",
                         isDarkSurface = isDarkSurface,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .offset(x = 0.dp, y = (-4f + floatB).dp)
+                            .offset(x = (-2).dp, y = (-2f + floatB).dp)
                     )
-                    FloatingHeroPillBadge(
-                        text = "SIGN",
+                    FloatingHeroChipTile(
+                        icon = Icons.Filled.DynamicForm,
+                        label = "Fill Form",
                         isDarkSurface = isDarkSurface,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(x = 0.dp, y = (-2f + floatA).dp)
+                            .offset(x = 2.dp, y = (-1f + floatA).dp)
                     )
                 }
             }
 
-            // 3. Bottom 2-Row Action Buttons (Zero Overlap, Clean Alignment)
+            // 3. Bottom Action Buttons (Exact Existing Click Handlers & TestTags Preserved)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Full-Width Pastel-Lavender Button ("Scan PDF")
-                val scanBtnBg = if (isDarkSurface) BrandDarkPrimaryContainer else HeroScanBtnBg
-                val scanBtnBorder = if (isDarkSurface) BrandDarkBorder else HeroScanBtnBorder
-                val scanBtnFg = if (isDarkSurface) BrandDarkTextPrimary else HeroDarkPurpleText
+                // Row 1: Full-Width Glossy Violet-Purple Gradient Pill Button ("Scan PDF" + right chevron)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = scanBtnBg,
-                    border = BorderStroke(1.dp, scanBtnBorder),
-                    shadowElevation = 2.dp,
+                    onClick = onScanPdf,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 4.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
                         .testTag("home_scan_doc")
-                        .clickable(onClick = onScanPdf)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(HeroVioletStart, HeroVioletEnd)
+                                )
+                            )
+                            .drawBehind {
+                                // Subtle glossy top sheen on primary CTA pill
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            PureWhite.copy(alpha = 0.22f),
+                                            Color.Transparent
+                                        ),
+                                        startY = 0f,
+                                        endY = size.height * 0.55f
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.align(Alignment.Center),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DocumentScanner,
+                                contentDescription = "Scan PDF",
+                                tint = PureWhite,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Scan PDF",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                maxLines = 1
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Filled.DocumentScanner,
-                            contentDescription = "Scan PDF",
-                            tint = scanBtnFg,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Scan PDF",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = scanBtnFg,
-                            maxLines = 1
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = PureWhite.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.CenterEnd)
                         )
                     }
                 }
 
-                // Row 2: 2 Equal Columns (50%-50% Width with 10dp gap) — "ID Card" | "QR Scan"
+                // Row 2: 2 Equal-Width Secondary White Pill Buttons ("ID Card" | "QR Scan")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1214,27 +1468,67 @@ private fun DocumentScannerHeroBanner(
 }
 
 @Composable
-private fun FloatingHeroPillBadge(
-    text: String,
+private fun HeroFeatureMicroBadge(
+    icon: ImageVector,
+    label: String,
+    iconTint: Color,
+    textColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(11.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun FloatingHeroChipTile(
+    icon: ImageVector,
+    label: String,
     isDarkSurface: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (isDarkSurface) BrandDarkSurface else PureWhite,
-        border = BorderStroke(0.9.dp, if (isDarkSurface) BrandDarkBorder else HeroLavenderBorder),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(9.dp),
+        color = if (isDarkSurface) BrandDarkSurface.copy(alpha = 0.96f) else PureWhite.copy(alpha = 0.96f),
+        border = BorderStroke(0.8.dp, if (isDarkSurface) BrandDarkBorder else HeroToolkitBorder),
+        shadowElevation = 2.5.dp,
         modifier = modifier
     ) {
-        Text(
-            text = text,
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.4.sp,
-            color = if (isDarkSurface) BrandDarkPrimary else HeroDarkPurpleText,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isDarkSurface) BrandDarkPrimary else HeroVioletStart,
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isDarkSurface) BrandDarkTextPrimary else HeroNavyTitle,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -1248,11 +1542,12 @@ private fun HeroSecondaryWhiteButton(
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (isDarkSurface) BrandDarkSurface else PureWhite
-    val borderColor = if (isDarkSurface) BrandDarkBorder else HeroLavenderBorder
-    val fgColor = if (isDarkSurface) BrandDarkPrimary else HeroDarkPurpleText
+    val borderColor = if (isDarkSurface) BrandDarkBorder else HeroToolkitBorder
+    val iconColor = if (isDarkSurface) BrandDarkPrimary else HeroVioletStart
+    val textColor = if (isDarkSurface) BrandDarkTextPrimary else HeroNavyTitle
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(999.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = 1.dp,
@@ -1263,14 +1558,14 @@ private fun HeroSecondaryWhiteButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = fgColor,
+                tint = iconColor,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(7.dp))
@@ -1278,7 +1573,7 @@ private fun HeroSecondaryWhiteButton(
                 text = label,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = fgColor,
+                color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

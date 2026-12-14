@@ -88,5 +88,16 @@ val HeroDarkPurpleText = Color(0xFF5B21B6)
 val HeroScanBtnBg = Color(0xFFE4D5FF)
 val HeroScanBtnBorder = Color(0xFFC4AEFF)
 
+// All-in-One PDF Toolkit Glassmorphic Hero Tokens
+val HeroToolkitBgStart = Color(0xFFF4EBFF)
+val HeroToolkitBgEnd = Color(0xFFFAF6FF)
+val HeroToolkitBorder = Color(0xFFE9D5FF)
+val HeroNavyTitle = Color(0xFF0F172A)
+val HeroSlateSubtitle = Color(0xFF475569)
+val HeroVioletStart = Color(0xFF7C3AED)
+val HeroVioletEnd = Color(0xFF9333EA)
+val HeroOrbitLilac = Color(0xFFC084FC)
+
+
 
 
