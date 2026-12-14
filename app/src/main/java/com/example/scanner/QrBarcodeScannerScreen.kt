@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.net.Uri
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
@@ -52,17 +53,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -108,6 +114,8 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -140,13 +148,15 @@ data class ScannedCodeItem(
     val typeLabel: String,
     val isUrl: Boolean,
     val aadhaarDetails: AadhaarQrDetails? = null,
+    val smartResult: SmartQrResult? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
 
 private data class DecodedBarcodePayload(
     val rawValue: String,
     val formatLabel: String,
-    val valueType: Int = Barcode.TYPE_UNKNOWN
+    val valueType: Int = Barcode.TYPE_UNKNOWN,
+    val ocrText: String? = null
 )
 
 @Composable
@@ -236,13 +246,35 @@ fun QrBarcodeScannerScreen(
     fun handleDetectedPayload(payload: DecodedBarcodePayload) {
         val raw = payload.rawValue.trim()
         if (raw.isEmpty()) return
+
+        // 1. Preserve working Aadhaar Secure QR & XML decoder first (100% untouched)
         val aadhaar = AadhaarSecureQrParser.parse(raw)
+            ?: QrSmartDocumentParser.parseAadhaarXmlIfMatched(raw)
+
+        val smart = if (aadhaar == null) {
+            QrSmartDocumentParser.parseNonAadhaar(
+                rawValue = raw,
+                formatLabel = payload.formatLabel,
+                valueType = payload.valueType,
+                ocrText = payload.ocrText
+            )
+        } else null
+
         val item = ScannedCodeItem(
             rawValue = raw,
             formatLabel = payload.formatLabel,
-            typeLabel = if (aadhaar != null) "Aadhaar Secure QR" else barcodeTypeLabel(payload.valueType, raw),
-            isUrl = if (aadhaar != null) false else isActionableLink(payload.valueType, raw),
-            aadhaarDetails = aadhaar
+            typeLabel = when {
+                aadhaar != null -> "Aadhaar Secure QR"
+                smart != null -> smart.typeLabel
+                else -> barcodeTypeLabel(payload.valueType, raw)
+            },
+            isUrl = when {
+                aadhaar != null -> false
+                smart != null -> smart.primaryActionUri != null
+                else -> isActionableLink(payload.valueType, raw)
+            },
+            aadhaarDetails = aadhaar,
+            smartResult = smart
         )
         errorBanner = null
         activeResult = item
@@ -315,17 +347,43 @@ fun QrBarcodeScannerScreen(
         }
     }
 
+    fun openContactInsert(contact: ContactInsertPayload) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
+                type = ContactsContract.Contacts.CONTENT_TYPE
+                if (contact.name.isNotBlank()) putExtra(ContactsContract.Intents.Insert.NAME, contact.name)
+                if (contact.phone.isNotBlank()) putExtra(ContactsContract.Intents.Insert.PHONE, contact.phone)
+                if (contact.email.isNotBlank()) putExtra(ContactsContract.Intents.Insert.EMAIL, contact.email)
+                if (contact.organization.isNotBlank()) putExtra(ContactsContract.Intents.Insert.COMPANY, contact.organization)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            errorBanner = "No Contacts app available to save this contact."
+        }
+    }
+
     fun saveResultAsText(item: ScannedCodeItem) {
         scope.launch {
             try {
                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val filePrefix = if (item.aadhaarDetails != null) "Aadhaar_QR_$dateTag" else "QR_Scan_$dateTag"
+                val aadhaar = item.aadhaarDetails
+                val smart = item.smartResult
+                val filePrefix = when {
+                    aadhaar != null -> "Aadhaar_QR_$dateTag"
+                    smart != null -> "${smart.filePrefix}_$dateTag"
+                    else -> "QR_Scan_$dateTag"
+                }
                 val dest = container.fileManager.createUniqueFile(
                     container.fileManager.documentsDir,
                     filePrefix,
                     "txt"
                 )
-                val contentBody = item.aadhaarDetails?.toFormattedText() ?: item.rawValue
+                val contentBody = when {
+                    aadhaar != null -> aadhaar.toFormattedText()
+                    smart != null && smart.kind != SmartQrKind.PLAIN_TEXT -> smart.toFormattedText()
+                    else -> item.rawValue
+                }
                 withContext(Dispatchers.IO) {
                     dest.writeText(
                         "Format: ${item.formatLabel}\nType: ${item.typeLabel}\nScanned: ${Date(item.timestamp)}\n\n$contentBody"
@@ -359,18 +417,27 @@ fun QrBarcodeScannerScreen(
             try {
                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val aadhaar = item.aadhaarDetails
-                val filePrefix = if (aadhaar != null) "Aadhaar_QR_$dateTag" else "QR_Scan_$dateTag"
+                val smart = item.smartResult
+                val filePrefix = when {
+                    aadhaar != null -> "Aadhaar_QR_$dateTag"
+                    smart != null -> "${smart.filePrefix}_$dateTag"
+                    else -> "QR_Scan_$dateTag"
+                }
                 val dest = container.fileManager.createUniqueFile(
                     container.fileManager.documentsDir,
                     filePrefix,
                     "pdf"
                 )
-                val pdfTitle = if (aadhaar != null) {
-                    "SF PDF Tools - Aadhaar Secure QR Details"
-                } else {
-                    "SF PDF Tools — QR & Barcode Scan"
+                val pdfTitle = when {
+                    aadhaar != null -> "SF PDF Tools - Aadhaar Secure QR Details"
+                    smart != null -> smart.pdfTitle
+                    else -> "SF PDF Tools — QR & Barcode Scan"
                 }
-                val pdfBody = aadhaar?.toFormattedText() ?: item.rawValue
+                val pdfBody = when {
+                    aadhaar != null -> aadhaar.toFormattedText()
+                    smart != null && smart.kind != SmartQrKind.PLAIN_TEXT -> smart.toFormattedText()
+                    else -> item.rawValue
+                }
                 withContext(Dispatchers.IO) {
                     writeTextReportToPdf(
                         title = pdfTitle,
@@ -387,7 +454,11 @@ fun QrBarcodeScannerScreen(
                     activityAction = "QR Scanned"
                 )
                 exportSource = ExportSource(
-                    title = if (aadhaar != null) "Aadhaar QR Saved as PDF" else "QR Result Saved as PDF",
+                    title = when {
+                        aadhaar != null -> "Aadhaar QR Saved as PDF"
+                        smart != null && smart.kind != SmartQrKind.PLAIN_TEXT -> "${smart.typeLabel} Saved as PDF"
+                        else -> "QR Result Saved as PDF"
+                    },
                     summary = "${doc.name} • 1 page",
                     baseName = dest.nameWithoutExtension,
                     files = listOf(dest),
@@ -430,10 +501,43 @@ fun QrBarcodeScannerScreen(
                         .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
                         .build()
                     val scanner = BarcodeScanning.getClient(scannerOptions)
+                    val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                     val zxingReader = createZxingReader()
                     val providerFuture = ProcessCameraProvider.getInstance(context)
                     val mainExecutor = ContextCompat.getMainExecutor(context)
                     var cameraProvider: ProcessCameraProvider? = null
+
+                    fun dispatchCameraDetection(
+                        payload: DecodedBarcodePayload,
+                        inputImage: InputImage,
+                        imageProxy: ImageProxy
+                    ) {
+                        scanningActiveRef.set(false)
+                        val isEncryptedPan = AadhaarSecureQrParser.parse(payload.rawValue) == null &&
+                            QrSmartDocumentParser.isEncryptedPanCandidate(payload.rawValue)
+                        if (isEncryptedPan) {
+                            // Automatically run on-device ML Kit OCR on the captured camera frame
+                            textRecognizer.process(inputImage)
+                                .addOnSuccessListener { visionText ->
+                                    if (!disposed.get()) {
+                                        mainExecutor.execute {
+                                            handleDetectedPayload(payload.copy(ocrText = visionText.text))
+                                        }
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    if (!disposed.get()) {
+                                        mainExecutor.execute { handleDetectedPayload(payload) }
+                                    }
+                                }
+                                .addOnCompleteListener {
+                                    imageProxy.close()
+                                }
+                        } else {
+                            imageProxy.close()
+                            mainExecutor.execute { handleDetectedPayload(payload) }
+                        }
+                    }
 
                     providerFuture.addListener({
                         if (disposed.get()) return@addListener
@@ -474,7 +578,10 @@ fun QrBarcodeScannerScreen(
                                             )
                                             scanner.process(inputImage)
                                                 .addOnSuccessListener { list ->
-                                                    if (disposed.get() || !scanningActiveRef.get()) return@addOnSuccessListener
+                                                    if (disposed.get() || !scanningActiveRef.get()) {
+                                                        imageProxy.close()
+                                                        return@addOnSuccessListener
+                                                    }
                                                     val hit = list.firstOrNull { !it.rawValue.isNullOrBlank() }
                                                     if (hit != null) {
                                                         val payload = DecodedBarcodePayload(
@@ -482,28 +589,30 @@ fun QrBarcodeScannerScreen(
                                                             formatLabel = barcodeFormatLabel(hit.format),
                                                             valueType = hit.valueType
                                                         )
-                                                        scanningActiveRef.set(false)
-                                                        mainExecutor.execute { handleDetectedPayload(payload) }
+                                                        dispatchCameraDetection(payload, inputImage, imageProxy)
                                                     } else if (frameIdx % 3 == 0) {
                                                         // Pure-Java ZXing fallback every 3rd frame for tricky/quiet-zone-less QR codes
                                                         val fallbackHit = decodeYuvFrameWithZxing(imageProxy, zxingReader)
                                                         if (fallbackHit != null && scanningActiveRef.get()) {
-                                                            scanningActiveRef.set(false)
-                                                            mainExecutor.execute { handleDetectedPayload(fallbackHit) }
+                                                            dispatchCameraDetection(fallbackHit, inputImage, imageProxy)
+                                                        } else {
+                                                            imageProxy.close()
                                                         }
+                                                    } else {
+                                                        imageProxy.close()
                                                     }
                                                 }
                                                 .addOnFailureListener {
                                                     if (!disposed.get() && scanningActiveRef.get()) {
                                                         val fallbackHit = decodeYuvFrameWithZxing(imageProxy, zxingReader)
                                                         if (fallbackHit != null && scanningActiveRef.get()) {
-                                                            scanningActiveRef.set(false)
-                                                            mainExecutor.execute { handleDetectedPayload(fallbackHit) }
+                                                            dispatchCameraDetection(fallbackHit, inputImage, imageProxy)
+                                                        } else {
+                                                            imageProxy.close()
                                                         }
+                                                    } else {
+                                                        imageProxy.close()
                                                     }
-                                                }
-                                                .addOnCompleteListener {
-                                                    imageProxy.close()
                                                 }
                                         } else {
                                             imageProxy.close()
@@ -563,6 +672,7 @@ fun QrBarcodeScannerScreen(
                         boundCamera = null
                         runCatching { cameraProvider?.unbindAll() }
                         runCatching { scanner.close() }
+                        runCatching { textRecognizer.close() }
                         runCatching { executor.shutdown() }
                     }
                 }
@@ -912,6 +1022,202 @@ fun QrBarcodeScannerScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text("Save Text")
                                     }
+                                } else if (current.smartResult != null && current.smartResult.kind != SmartQrKind.PLAIN_TEXT) {
+                                    val smart = current.smartResult
+                                    val (badgeBg, badgeBorder, badgeFg, badgeIcon) = when (smart.kind) {
+                                        SmartQrKind.PAN_ENCRYPTED, SmartQrKind.PAN_PLAIN -> QuadBadgeStyle(
+                                            bg = Color(0xFFDCFCE7),
+                                            border = Color(0xFF16A34A).copy(alpha = 0.45f),
+                                            fg = Color(0xFF15803D),
+                                            icon = Icons.Filled.Badge
+                                        )
+                                        SmartQrKind.GOVT_DOCUMENT -> QuadBadgeStyle(
+                                            bg = Color(0xFFDBEAFE),
+                                            border = Color(0xFF2563EB).copy(alpha = 0.45f),
+                                            fg = Color(0xFF1D4ED8),
+                                            icon = Icons.Filled.AccountBalance
+                                        )
+                                        SmartQrKind.UPI_PAYMENT -> QuadBadgeStyle(
+                                            bg = Color(0xFFEDE9FE),
+                                            border = Color(0xFF7C3AED).copy(alpha = 0.45f),
+                                            fg = Color(0xFF5B21B6),
+                                            icon = Icons.Filled.CreditCard
+                                        )
+                                        SmartQrKind.WIFI_CONFIG -> QuadBadgeStyle(
+                                            bg = Color(0xFFCCFBF1),
+                                            border = Color(0xFF0D9488).copy(alpha = 0.45f),
+                                            fg = Color(0xFF0F766E),
+                                            icon = Icons.Filled.Wifi
+                                        )
+                                        SmartQrKind.CONTACT_CARD -> QuadBadgeStyle(
+                                            bg = Color(0xFFEDE9FE),
+                                            border = Color(0xFF7C3AED).copy(alpha = 0.45f),
+                                            fg = Color(0xFF5B21B6),
+                                            icon = Icons.Filled.PersonAdd
+                                        )
+                                        else -> QuadBadgeStyle(
+                                            bg = MaterialTheme.colorScheme.secondaryContainer,
+                                            border = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                            fg = MaterialTheme.colorScheme.primary,
+                                            icon = Icons.Filled.QrCodeScanner
+                                        )
+                                    }
+
+                                    // Clean category badge matching Aadhaar Verified card aesthetic
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = badgeBg,
+                                        border = BorderStroke(1.dp, badgeBorder),
+                                        modifier = Modifier.testTag("qr_smart_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = badgeIcon,
+                                                contentDescription = smart.badgeTitle,
+                                                tint = badgeFg,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = smart.badgeTitle,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = badgeFg
+                                            )
+                                        }
+                                    }
+
+                                    smart.subtitleNote?.takeIf { it.isNotBlank() }?.let { note ->
+                                        Text(
+                                            text = note,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("qr_smart_fields_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            smart.fields.forEach { field ->
+                                                if (field.value.isNotBlank()) {
+                                                    AadhaarFieldRow(label = field.label, value = field.value)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Primary portal / app / contact action button when applicable
+                                    if (smart.contactInsertData != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { openContactInsert(smart.contactInsertData) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("qr_save_contact_btn")
+                                            ) {
+                                                Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Save Contact")
+                                            }
+                                            if (smart.primaryActionUri != null && smart.primaryActionLabel != null) {
+                                                OutlinedButton(
+                                                    onClick = { openLink(smart.primaryActionUri) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("qr_primary_action_btn")
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(smart.primaryActionLabel)
+                                                }
+                                            }
+                                        }
+                                    } else if (smart.primaryActionUri != null && smart.primaryActionLabel != null) {
+                                        Button(
+                                            onClick = { openLink(smart.primaryActionUri) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("qr_primary_action_btn")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(smart.primaryActionLabel)
+                                        }
+                                    } else if (smart.secondaryCopyValue != null && smart.secondaryCopyLabel != null) {
+                                        Button(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    text = smart.secondaryCopyValue,
+                                                    confirmation = "${smart.secondaryCopyLabel} copied to clipboard"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("qr_secondary_copy_btn")
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(smart.secondaryCopyLabel)
+                                        }
+                                    }
+
+                                    // Standard Copy Details + Save as PDF + Save Text actions
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    text = smart.toFormattedText(),
+                                                    confirmation = "${smart.typeLabel} details copied to clipboard"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_copy_details_btn")
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copy Details")
+                                        }
+                                        Button(
+                                            onClick = { saveResultAsPdf(current) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_save_pdf_btn")
+                                        ) {
+                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save as PDF")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { saveResultAsText(current) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("qr_save_txt_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save Text")
+                                    }
                                 } else {
                                     Text(
                                         text = current.rawValue,
@@ -1051,7 +1357,8 @@ fun QrBarcodeScannerScreen(
                                         listOf(details.name, details.referenceIdMasked)
                                             .filter { it.isNotBlank() }
                                             .joinToString(" • ")
-                                    } ?: item.rawValue,
+                                    } ?: item.smartResult?.takeIf { it.hideRawPayload || it.kind != SmartQrKind.PLAIN_TEXT }?.summaryLine()
+                                        ?: item.rawValue,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -1095,6 +1402,13 @@ private fun AadhaarFieldRow(label: String, value: String) {
     }
 }
 
+private data class QuadBadgeStyle(
+    val bg: Color,
+    val border: Color,
+    val fg: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)
+
 private fun createZxingReader(): MultiFormatReader {
     val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
         put(
@@ -1107,6 +1421,9 @@ private fun createZxingReader(): MultiFormatReader {
                 BarcodeFormat.UPC_E,
                 BarcodeFormat.CODE_128,
                 BarcodeFormat.CODE_39,
+                BarcodeFormat.CODE_93,
+                BarcodeFormat.ITF,
+                BarcodeFormat.CODABAR,
                 BarcodeFormat.PDF_417,
                 BarcodeFormat.AZTEC,
                 BarcodeFormat.DATA_MATRIX
@@ -1172,13 +1489,15 @@ private suspend fun decodeBarcodeFromGalleryUri(
         .build()
     val scanner = BarcodeScanning.getClient(scannerOptions)
     try {
+        var found: DecodedBarcodePayload? = null
+
         // Pass 1: ML Kit on original oriented bitmap
         val mlDirect = runCatching {
             scanner.process(InputImage.fromBitmap(decodedBitmap, 0)).await()
                 .firstOrNull { !it.rawValue.isNullOrBlank() }
         }.getOrNull()
         if (mlDirect != null) {
-            return@withContext DecodedBarcodePayload(
+            found = DecodedBarcodePayload(
                 rawValue = mlDirect.rawValue.orEmpty(),
                 formatLabel = barcodeFormatLabel(mlDirect.format),
                 valueType = mlDirect.valueType
@@ -1186,22 +1505,44 @@ private suspend fun decodeBarcodeFromGalleryUri(
         }
 
         // Pass 2: ML Kit on white-bordered bitmap (fixes tightly cropped QR screenshots)
-        val mlPadded = runCatching {
-            scanner.process(InputImage.fromBitmap(paddedBitmap, 0)).await()
-                .firstOrNull { !it.rawValue.isNullOrBlank() }
-        }.getOrNull()
-        if (mlPadded != null) {
-            return@withContext DecodedBarcodePayload(
-                rawValue = mlPadded.rawValue.orEmpty(),
-                formatLabel = barcodeFormatLabel(mlPadded.format),
-                valueType = mlPadded.valueType
-            )
+        if (found == null) {
+            val mlPadded = runCatching {
+                scanner.process(InputImage.fromBitmap(paddedBitmap, 0)).await()
+                    .firstOrNull { !it.rawValue.isNullOrBlank() }
+            }.getOrNull()
+            if (mlPadded != null) {
+                found = DecodedBarcodePayload(
+                    rawValue = mlPadded.rawValue.orEmpty(),
+                    formatLabel = barcodeFormatLabel(mlPadded.format),
+                    valueType = mlPadded.valueType
+                )
+            }
         }
 
         // Pass 3: Pure-Java ZXing fallback (HybridBinarizer + GlobalHistogramBinarizer + ALSO_INVERTED)
-        val reader = createZxingReader()
-        decodeBitmapWithZxing(decodedBitmap, reader)
-            ?: decodeBitmapWithZxing(paddedBitmap, reader)
+        if (found == null) {
+            val reader = createZxingReader()
+            found = decodeBitmapWithZxing(decodedBitmap, reader)
+                ?: decodeBitmapWithZxing(paddedBitmap, reader)
+        }
+
+        // Automatic on-device ML Kit OCR enrichment for Encrypted Official PAN Card QR photos
+        if (found != null &&
+            AadhaarSecureQrParser.parse(found.rawValue) == null &&
+            QrSmartDocumentParser.isEncryptedPanCandidate(found.rawValue)
+        ) {
+            val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val ocrText = try {
+                runCatching {
+                    textRecognizer.process(InputImage.fromBitmap(decodedBitmap, 0)).await().text
+                }.getOrNull()
+            } finally {
+                runCatching { textRecognizer.close() }
+            }
+            found = found.copy(ocrText = ocrText)
+        }
+
+        found
     } finally {
         runCatching { scanner.close() }
         if (paddedBitmap !== decodedBitmap) paddedBitmap.recycle()
@@ -1347,6 +1688,9 @@ private fun barcodeFormatLabel(format: Int): String = when (format) {
     Barcode.FORMAT_UPC_E -> "UPC-E"
     Barcode.FORMAT_CODE_128 -> "Code 128"
     Barcode.FORMAT_CODE_39 -> "Code 39"
+    Barcode.FORMAT_CODE_93 -> "Code 93"
+    Barcode.FORMAT_ITF -> "ITF"
+    Barcode.FORMAT_CODABAR -> "Codabar"
     Barcode.FORMAT_PDF417 -> "PDF417"
     Barcode.FORMAT_AZTEC -> "Aztec"
     Barcode.FORMAT_DATA_MATRIX -> "Data Matrix"
@@ -1361,6 +1705,9 @@ private fun zxingFormatLabel(format: BarcodeFormat): String = when (format) {
     BarcodeFormat.UPC_E -> "UPC-E"
     BarcodeFormat.CODE_128 -> "Code 128"
     BarcodeFormat.CODE_39 -> "Code 39"
+    BarcodeFormat.CODE_93 -> "Code 93"
+    BarcodeFormat.ITF -> "ITF"
+    BarcodeFormat.CODABAR -> "Codabar"
     BarcodeFormat.PDF_417 -> "PDF417"
     BarcodeFormat.AZTEC -> "Aztec"
     BarcodeFormat.DATA_MATRIX -> "Data Matrix"
