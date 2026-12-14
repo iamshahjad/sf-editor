@@ -101,7 +101,8 @@ fun PdfEditorScreen(
     initialTool: EditorTool = EditorTool.SELECT,
     container: SfEditorContainer,
     onBack: () -> Unit,
-    onSavedOpenReader: (Long) -> Unit
+    onSavedOpenReader: (Long) -> Unit,
+    onOpenOcr: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -589,6 +590,38 @@ fun PdfEditorScreen(
             statusBanner?.let {
                 SfStatusBanner(message = it, isError = false, onDismiss = { statusBanner = null })
             }
+            if (activeTool == EditorTool.REPLACE_TEXT && textLayerReport != null && textLayerReport?.hasExtractableText == false) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFF7ED),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Scanned Raster Page — OCR Required",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF9A3412)
+                            )
+                            Text(
+                                "This page is a flat image without native PDF text objects. Run Offline OCR to embed a searchable text layer, or tap detected blocks to patch text.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF7C2D12)
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenOcr,
+                            modifier = Modifier.testTag("editor_raster_run_ocr_button")
+                        ) {
+                            Text("Run OCR")
+                        }
+                    }
+                }
+            }
 
             // Interactive Zoomable & Pannable PDF Canvas Area
             Box(
@@ -679,8 +712,9 @@ fun PdfEditorScreen(
         is TextEditorModalState.EditDetectedBlock -> {
             val block = modal.block
             PdfTextStyleEditorDialog(
-                title = "Edit PDF Text In-Place",
-                subtitle = "Matched ${block.fontFamily.label}" +
+                title = if (block.fromOcr) "Edit Scanned Text (OCR Overlay)" else "Edit Native PDF Text Object",
+                subtitle = (if (block.fromOcr) "Scanned image page (OCR patch)" else "Direct PDF text stream edit") +
+                    " • ${block.fontFamily.label}" +
                     (if (block.isBold) " • Bold" else "") +
                     (if (block.isItalic) " • Italic" else "") +
                     " • ${String.format(Locale.US, "%.1f", block.fontSizePt)} pt",
@@ -708,12 +742,18 @@ fun PdfEditorScreen(
                         isBold = bold,
                         isItalic = italic,
                         backgroundPatchColorArgb = block.backgroundColorArgb,
-                        originalBlockId = block.id
+                        originalBlockId = block.id,
+                        originalSourceText = block.text,
+                        isDirectStreamEdit = !block.fromOcr
                     )
                     pushMutation(elements + el)
                     selectedElementId = el.id
                     textModalState = null
-                    statusBanner = "Text updated in-place — switch to Move to reposition or tap another block"
+                    statusBanner = if (block.fromOcr) {
+                        "OCR text patch applied (scanned image page)"
+                    } else {
+                        "Native PDF text edit queued — will modify PDF text stream directly on Save"
+                    }
                 }
             )
         }

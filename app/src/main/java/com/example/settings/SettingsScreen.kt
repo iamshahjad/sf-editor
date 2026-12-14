@@ -1,5 +1,7 @@
 package com.example.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -81,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.SfEditorContainer
 import com.example.core.preferences.AppSettingsState
+import com.example.core.preferences.LocalAppLangStrings
 import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfBrandMark
 import com.example.core.ui.SfPrivacyPill
@@ -114,7 +117,14 @@ fun SettingsScreen(
     val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettingsState())
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
+    val langStrings = LocalAppLangStrings.current
     var tempSizeBytes by remember { mutableLongStateOf(0L) }
+    var storageBreakdown by remember { mutableStateOf(StorageBreakdown()) }
+    var permissionSnapshot by remember {
+        mutableStateOf(SettingsPhase3Engine.inspectPermissions(context, container))
+    }
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var showNamingDialog by remember { mutableStateOf(false) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showDisablePinVerifyDialog by remember { mutableStateOf(false) }
     var pendingBiometricAfterPin by remember { mutableStateOf(false) }
@@ -125,8 +135,54 @@ fun SettingsScreen(
     var aboutExpanded by remember { mutableStateOf(false) }
     var openSourceExpanded by remember { mutableStateOf(false) }
 
+    suspend fun refreshStorageStats() {
+        val analyzed = SettingsPhase3Engine.analyzeStorage(container)
+        storageBreakdown = analyzed
+        tempSizeBytes = analyzed.tempCacheBytes
+        permissionSnapshot = SettingsPhase3Engine.inspectPermissions(context, container)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            isBackupBusy = true
+            errorMessage = null
+            scope.launch {
+                runCatching {
+                    SettingsPhase3Engine.createLocalBackupZip(context, container, uri)
+                }.onSuccess { summary ->
+                    statusMessage = "Backup saved: ${summary.documentCount} document(s), ${summary.folderCount} folder(s)"
+                }.onFailure { err ->
+                    errorMessage = err.localizedMessage ?: "Failed to create backup archive."
+                }
+                isBackupBusy = false
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            isBackupBusy = true
+            errorMessage = null
+            scope.launch {
+                runCatching {
+                    SettingsPhase3Engine.restoreLocalBackupZip(context, container, uri)
+                }.onSuccess { summary ->
+                    refreshStorageStats()
+                    statusMessage = "Restored ${summary.restoredDocuments} document(s) & ${summary.restoredFolders} folder(s)"
+                }.onFailure { err ->
+                    errorMessage = err.localizedMessage ?: "Failed to restore backup archive."
+                }
+                isBackupBusy = false
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
-        tempSizeBytes = container.fileManager.getTempCacheSizeBytes()
+        refreshStorageStats()
     }
 
     val biometricAvailable = container.pinBiometricManager.canUseBiometrics()
@@ -173,18 +229,18 @@ fun SettingsScreen(
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Compact Header ("Settings & Privacy", 22sp, Bold, #110E2E, tight 12dp vertical padding)
+        // Header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 12.dp)
+                .padding(top = 12.dp, bottom = 8.dp)
         ) {
             Text(
-                text = "Settings & Privacy",
-                fontSize = 22.sp,
-                lineHeight = 26.sp,
+                text = langStrings.settingsHeader,
+                fontSize = 21.sp,
+                lineHeight = 25.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.2).sp,
                 color = sfHeadingColor()
@@ -206,6 +262,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -231,6 +288,59 @@ fun SettingsScreen(
                 )
             }
         }
+
+        // Phase 3: App Language (EN / हिंदी) & Vault Screen Lock Timeout
+        SettingsLanguageAndLockTimeoutCard(
+            settings = settings,
+            isDark = isDark,
+            subtitleColor = subtitleColor,
+            onSelectLanguage = { code ->
+                scope.launch {
+                    container.preferences.setAppLanguage(code)
+                    statusMessage = if (code == "hi") "भाषा हिंदी में बदल गई" else "Language switched to English"
+                }
+            },
+            onSelectLockTimeout = { mins ->
+                scope.launch {
+                    container.preferences.setVaultLockTimeoutMinutes(mins)
+                    val label = when (mins) {
+                        0 -> "Now"
+                        -1 -> "Never"
+                        else -> "${mins}m"
+                    }
+                    statusMessage = "Screen lock timeout: $label"
+                }
+            }
+        )
+
+        // Phase 3: Workflow & Export Preferences
+        SettingsWorkflowPreferencesCard(
+            settings = settings,
+            isDark = isDark,
+            subtitleColor = subtitleColor,
+            onSelectSaveLocation = { loc ->
+                scope.launch {
+                    container.preferences.setDefaultSaveLocation(loc)
+                    statusMessage = "Default save location: ${loc.label}"
+                }
+            },
+            onSelectExportFormat = { fmt ->
+                scope.launch {
+                    container.preferences.setDefaultExportFormat(fmt)
+                    statusMessage = "Default export format: $fmt"
+                }
+            },
+            onSelectCompression = { lvl ->
+                scope.launch {
+                    container.preferences.setDefaultCompressionLevel(lvl)
+                    statusMessage = "Default compression: ${lvl.label}"
+                }
+            },
+            onToggleAutoSave = { enabled ->
+                scope.launch { container.preferences.setAutoSaveEnabled(enabled) }
+            },
+            onEditNamingFormat = { showNamingDialog = true }
+        )
 
         // CARD 2 — Security & Local Storage (4 Compact Rows Inside 1 Card)
         CompactSettingsCard {
@@ -476,6 +586,35 @@ fun SettingsScreen(
             }
         }
 
+        // Phase 3: Storage Analyzer Card
+        SettingsStorageAnalyzerCard(
+            breakdown = storageBreakdown,
+            subtitleColor = subtitleColor,
+            onCleanCache = { showClearCacheConfirm = true }
+        )
+
+        // Phase 3: Local Backup & Restore Card
+        SettingsBackupRestoreCard(
+            subtitleColor = subtitleColor,
+            isBusy = isBackupBusy,
+            onExportBackup = {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
+                exportBackupLauncher.launch("SF_PDF_Tools_Backup_$stamp.zip")
+            },
+            onRestoreBackup = {
+                restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+            }
+        )
+
+        // Phase 3: Permission Manager Card
+        SettingsPermissionManagerCard(
+            snapshot = permissionSnapshot,
+            isDark = isDark,
+            subtitleColor = subtitleColor,
+            onOpenAppSettings = { SettingsPhase3Engine.openAppDetailsSettings(context) },
+            onOpenSecuritySettings = { SettingsPhase3Engine.openSystemSecuritySettings(context) }
+        )
+
         // CARD 3 — Optional Online AI (2 Compact Rows Inside 1 Card)
         CompactSettingsCard {
             // Row 1: Online AI Document Assistant Toggle
@@ -613,7 +752,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "About SF PDF Tools • v1.1",
+                            text = "About SF PDF Tools • v1.2",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = sfHeadingColor(),
@@ -864,12 +1003,27 @@ fun SettingsScreen(
                     showClearCacheConfirm = false
                     scope.launch {
                         val removed = container.fileManager.clearTempFiles()
-                        tempSizeBytes = container.fileManager.getTempCacheSizeBytes()
+                        refreshStorageStats()
                         statusMessage = "Cleared $removed temporary file(s)"
                     }
                 }) { Text("Clear Now") }
             },
             dismissButton = { TextButton(onClick = { showClearCacheConfirm = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showNamingDialog) {
+        FileNamingFormatDialog(
+            initialPattern = settings.fileNamingPattern,
+            defaultExt = settings.defaultExportFormat,
+            onDismiss = { showNamingDialog = false },
+            onSave = { pattern ->
+                showNamingDialog = false
+                scope.launch {
+                    container.preferences.setFileNamingPattern(pattern)
+                    statusMessage = "Updated file naming format"
+                }
+            }
         )
     }
 }

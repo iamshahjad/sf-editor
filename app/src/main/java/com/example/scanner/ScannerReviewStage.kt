@@ -61,8 +61,12 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -175,6 +179,10 @@ internal fun ScannerReviewStage(
     onRunOcr: (OcrLanguage) -> Unit,
     onClearOcr: () -> Unit,
     onDismissBanner: () -> Unit,
+    onAutoName: () -> Unit,
+    onSelectIdCardPreset: (IdCardPreset) -> Unit,
+    onSmartClean: () -> Unit,
+    onOpenQualityCheck: () -> Unit,
     onQuickSavePdf: () -> Unit,
     onOpenSaveShareSheet: () -> Unit
 ) {
@@ -341,6 +349,18 @@ internal fun ScannerReviewStage(
             }
 
             IconButton(
+                onClick = onAutoName,
+                enabled = state.pages.isNotEmpty() && !state.isAutoNaming && !state.isProcessing,
+                modifier = Modifier.testTag("review_auto_name_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = "Auto-name document from content",
+                    tint = if (state.isAutoNaming) StudioLightPurple else StudioTextPrimary
+                )
+            }
+
+            IconButton(
                 onClick = { showAddPageSheet = true },
                 modifier = Modifier.testTag("review_top_add_btn")
             ) {
@@ -361,6 +381,31 @@ internal fun ScannerReviewStage(
                     contentDescription = "Share scan",
                     tint = StudioTextPrimary
                 )
+            }
+        }
+
+        // Dedicated ID Card Type Selector (Aadhaar, PAN, Voter ID, Driving License) in ID Card Mode
+        if (state.mode == ScanMode.ID_CARD) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF17171B))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(IdCardPreset.entries) { preset ->
+                    FilterChip(
+                        selected = state.idCardPreset == preset,
+                        onClick = { onSelectIdCardPreset(preset) },
+                        label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = StudioAccentPurple,
+                            selectedLabelColor = StudioTextPrimary,
+                            labelColor = StudioTextMuted
+                        ),
+                        modifier = Modifier.testTag("id_preset_${preset.name.lowercase()}")
+                    )
+                }
             }
         }
 
@@ -1258,8 +1303,29 @@ internal fun ScannerReviewStage(
                 }
                 item {
                     StudioToolChip(
+                        icon = Icons.Filled.FactCheck,
+                        label = "Quality",
+                        selected = false,
+                        enabled = currentPage != null && !state.isProcessing,
+                        tint = Color(0xFF34D399),
+                        testTag = "studio_tool_quality_check",
+                        onClick = onOpenQualityCheck
+                    )
+                }
+                item {
+                    StudioToolChip(
+                        icon = Icons.Filled.AutoFixHigh,
+                        label = "Smart Clean",
+                        selected = currentPage?.adjustments?.filter == ScanFilterType.SMART_CLEAN,
+                        enabled = currentPage != null && !state.isProcessing,
+                        testTag = "studio_tool_smart_clean",
+                        onClick = onSmartClean
+                    )
+                }
+                item {
+                    StudioToolChip(
                         icon = Icons.Filled.CleaningServices,
-                        label = "Cleanup",
+                        label = "Erase",
                         selected = activePanel == StudioActivePanel.CLEANUP,
                         enabled = currentPage != null,
                         testTag = "studio_tool_cleanup",

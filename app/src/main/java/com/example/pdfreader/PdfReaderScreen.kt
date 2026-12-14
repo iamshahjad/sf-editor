@@ -5,9 +5,17 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,21 +58,30 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -113,10 +130,23 @@ import com.example.core.ui.SfPasswordPromptDialog
 import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SecurityActionPurple
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+enum class ReaderThemeMode(val label: String) {
+    LIGHT("Light"),
+    SEPIA("Sepia"),
+    DARK("Dark")
+}
+
+enum class PresentationTransition(val label: String) {
+    SLIDE("Slide"),
+    FADE("Fade"),
+    ZOOM("Zoom")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,8 +175,13 @@ fun PdfReaderScreen(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var fitWidth by remember { mutableStateOf(true) }
-    var darkReadingMode by remember { mutableStateOf(false) }
+    var readerTheme by remember { mutableStateOf(ReaderThemeMode.LIGHT) }
     var fullScreen by remember { mutableStateOf(false) }
+    var showJumpPageDialog by remember { mutableStateOf(false) }
+    var presentationMode by remember { mutableStateOf(false) }
+    var presentationPageIndex by remember { mutableIntStateOf(0) }
+    var presentationTransition by remember { mutableStateOf(PresentationTransition.SLIDE) }
+    var presentationAutoPlay by remember { mutableStateOf(false) }
 
     fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
         if (scale <= 1.01f || size.width == 0 || size.height == 0) return Offset.Zero
@@ -286,10 +321,29 @@ fun PdfReaderScreen(
     }
 
     BackHandler {
-        if (fullScreen) fullScreen = false else onBack()
+        when {
+            presentationMode -> {
+                presentationAutoPlay = false
+                presentationMode = false
+            }
+            fullScreen -> fullScreen = false
+            else -> onBack()
+        }
     }
 
-    // Color inversion matrix for comfortable Dark Reading Mode
+    // Auto-advance timer in Presentation Mode
+    LaunchedEffect(presentationMode, presentationAutoPlay, presentationPageIndex, pageCount) {
+        if (presentationMode && presentationAutoPlay && pageCount > 1) {
+            delay(4500L)
+            if (presentationPageIndex < pageCount - 1) {
+                presentationPageIndex++
+            } else {
+                presentationAutoPlay = false
+            }
+        }
+    }
+
+    // Color filters for Light, Sepia (Book Reader), and Dark Reading Modes
     val darkInvertFilter = remember {
         ColorFilter.colorMatrix(
             ColorMatrix(
@@ -301,6 +355,28 @@ fun PdfReaderScreen(
                 )
             )
         )
+    }
+    val sepiaFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.96f, 0.04f, 0f, 0f, 6f,
+                    0f, 0.91f, 0.02f, 0f, 2f,
+                    0f, 0.02f, 0.78f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+    }
+    val activeColorFilter = when (readerTheme) {
+        ReaderThemeMode.LIGHT -> null
+        ReaderThemeMode.SEPIA -> sepiaFilter
+        ReaderThemeMode.DARK -> darkInvertFilter
+    }
+    val readerBackgroundColor = when (readerTheme) {
+        ReaderThemeMode.LIGHT -> MaterialTheme.colorScheme.background
+        ReaderThemeMode.SEPIA -> Color(0xFFF4ECDC)
+        ReaderThemeMode.DARK -> Color(0xFF0B111E)
     }
 
     Scaffold(
@@ -317,10 +393,14 @@ fun PdfReaderScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 if (pageCount > 0) {
+                                    val progressPct = (((currentPageIndex + 1).toFloat() / pageCount) * 100).roundToInt().coerceIn(1, 100)
                                     Text(
-                                        text = "Page ${currentPageIndex + 1} of $pageCount",
+                                        text = "Page ${currentPageIndex + 1} of $pageCount • $progressPct% (Tap to Jump)",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clickable { showJumpPageDialog = true }
+                                            .testTag("reader_jump_page_trigger")
                                     )
                                 }
                             }
@@ -387,6 +467,16 @@ fun PdfReaderScreen(
                             }
                         }
                     )
+                    if (pageCount > 0) {
+                        LinearProgressIndicator(
+                            progress = { ((currentPageIndex + 1).toFloat() / pageCount.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    }
 
                     if (showSearchBar) {
                         Row(
@@ -519,18 +609,40 @@ fun PdfReaderScreen(
                             }
                             item {
                                 IconButton(
-                                    onClick = { darkReadingMode = !darkReadingMode },
-                                    modifier = Modifier.testTag("reader_dark_mode_btn")
+                                    onClick = {
+                                        readerTheme = when (readerTheme) {
+                                            ReaderThemeMode.LIGHT -> ReaderThemeMode.SEPIA
+                                            ReaderThemeMode.SEPIA -> ReaderThemeMode.DARK
+                                            ReaderThemeMode.DARK -> ReaderThemeMode.LIGHT
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("reader_theme_cycle_btn")
                                 ) {
                                     Icon(
-                                        imageVector = if (darkReadingMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                        contentDescription = "Toggle dark reading mode"
+                                        imageVector = when (readerTheme) {
+                                            ReaderThemeMode.LIGHT -> Icons.Filled.LightMode
+                                            ReaderThemeMode.SEPIA -> Icons.Filled.MenuBook
+                                            ReaderThemeMode.DARK -> Icons.Filled.DarkMode
+                                        },
+                                        contentDescription = "Reading Theme: ${readerTheme.label}"
                                     )
                                 }
                             }
                             item {
+                                IconButton(
+                                    onClick = {
+                                        presentationPageIndex = currentPageIndex
+                                        presentationAutoPlay = false
+                                        presentationMode = true
+                                    },
+                                    modifier = Modifier.testTag("reader_presentation_btn")
+                                ) {
+                                    Icon(Icons.Filled.Slideshow, contentDescription = "Presentation Slideshow Mode")
+                                }
+                            }
+                            item {
                                 IconButton(onClick = { fullScreen = true }) {
-                                    Icon(Icons.Filled.Fullscreen, contentDescription = "Full-screen reading")
+                                    Icon(Icons.Filled.Fullscreen, contentDescription = "Distraction-free full-screen reading")
                                 }
                             }
                             item {
@@ -576,7 +688,7 @@ fun PdfReaderScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .clipToBounds()
-                .background(if (darkReadingMode) Color(0xFF0B111E) else MaterialTheme.colorScheme.background)
+                .background(readerBackgroundColor)
                 .onSizeChanged { newSize ->
                     viewportSize = newSize
                     panOffset = clampPan(panOffset, zoomScale, newSize)
@@ -694,7 +806,7 @@ fun PdfReaderScreen(
                                 pageIndex = index,
                                 pageCount = pageCount,
                                 rotationDeg = pageRotation,
-                                colorFilter = if (darkReadingMode) darkInvertFilter else null
+                                colorFilter = activeColorFilter
                             )
                         }
                     }
@@ -816,6 +928,240 @@ fun PdfReaderScreen(
             container = container,
             onDismiss = { showExportSheet = false }
         )
+    }
+
+    if (showJumpPageDialog && pageCount > 0) {
+        var pageInput by remember { mutableStateOf("${currentPageIndex + 1}") }
+        var sliderVal by remember { mutableFloatStateOf((currentPageIndex + 1).toFloat()) }
+        AlertDialog(
+            onDismissRequest = { showJumpPageDialog = false },
+            title = { Text("Jump to Page & Reading Theme") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = pageInput,
+                        onValueChange = { raw ->
+                            val clean = raw.filter(Char::isDigit)
+                            pageInput = clean
+                            clean.toIntOrNull()?.let { num ->
+                                if (num in 1..pageCount) sliderVal = num.toFloat()
+                            }
+                        },
+                        label = { Text("Page Number (1–$pageCount)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (pageCount > 1) {
+                        Slider(
+                            value = sliderVal.coerceIn(1f, pageCount.toFloat()),
+                            onValueChange = { v ->
+                                sliderVal = v
+                                pageInput = v.roundToInt().toString()
+                            },
+                            valueRange = 1f..pageCount.toFloat()
+                        )
+                    }
+                    Text("Book Reading Theme", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ReaderThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = readerTheme == mode,
+                                onClick = { readerTheme = mode },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = (pageInput.toIntOrNull() ?: (currentPageIndex + 1)).coerceIn(1, pageCount) - 1
+                    showJumpPageDialog = false
+                    scope.launch { listState.animateScrollToItem(target) }
+                }) {
+                    Text("Go to Page")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJumpPageDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (presentationMode && pageCount > 0) {
+        PdfPresentationOverlay(
+            engine = engine,
+            pageIndex = presentationPageIndex,
+            pageCount = pageCount,
+            transition = presentationTransition,
+            autoPlay = presentationAutoPlay,
+            colorFilter = activeColorFilter,
+            onChangeTransition = { presentationTransition = it },
+            onToggleAutoPlay = { presentationAutoPlay = !presentationAutoPlay },
+            onPrev = {
+                if (presentationPageIndex > 0) presentationPageIndex--
+            },
+            onNext = {
+                if (presentationPageIndex < pageCount - 1) presentationPageIndex++
+            },
+            onExit = {
+                presentationAutoPlay = false
+                presentationMode = false
+                scope.launch { listState.scrollToItem(presentationPageIndex) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PdfPresentationOverlay(
+    engine: PdfRendererEngine,
+    pageIndex: Int,
+    pageCount: Int,
+    transition: PresentationTransition,
+    autoPlay: Boolean,
+    colorFilter: ColorFilter?,
+    onChangeTransition: (PresentationTransition) -> Unit,
+    onToggleAutoPlay: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onExit: () -> Unit
+) {
+    var controlsVisible by remember { mutableStateOf(true) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF090D16))
+            .clickable { controlsVisible = !controlsVisible }
+            .testTag("reader_presentation_overlay")
+    ) {
+        AnimatedContent(
+            targetState = pageIndex,
+            transitionSpec = {
+                val forward = targetState >= initialState
+                when (transition) {
+                    PresentationTransition.SLIDE -> {
+                        if (forward) {
+                            (slideInHorizontally(tween(340)) { it } + fadeIn(tween(240))) togetherWith
+                                (slideOutHorizontally(tween(340)) { -it / 2 } + fadeOut(tween(240)))
+                        } else {
+                            (slideInHorizontally(tween(340)) { -it } + fadeIn(tween(240))) togetherWith
+                                (slideOutHorizontally(tween(340)) { it / 2 } + fadeOut(tween(240)))
+                        }
+                    }
+                    PresentationTransition.FADE -> {
+                        fadeIn(tween(380)) togetherWith fadeOut(tween(380))
+                    }
+                    PresentationTransition.ZOOM -> {
+                        (scaleIn(tween(360), initialScale = 0.86f) + fadeIn(tween(280))) togetherWith
+                            (scaleOut(tween(320), targetScale = 1.08f) + fadeOut(tween(240)))
+                    }
+                }
+            },
+            label = "pdf_slide_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { slideIdx ->
+            var slideBmp by remember(slideIdx) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(slideIdx) {
+                slideBmp = engine.renderPage(slideIdx, targetWidthPx = 1500)
+            }
+            Box(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (slideBmp != null) {
+                    Image(
+                        bitmap = slideBmp!!.asImageBitmap(),
+                        contentDescription = "Slide ${slideIdx + 1} of $pageCount",
+                        contentScale = ContentScale.Fit,
+                        colorFilter = colorFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            Surface(color = Color.Black.copy(alpha = 0.72f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = onExit) {
+                        Icon(Icons.Filled.Close, contentDescription = "Exit Presentation", tint = Color.White)
+                    }
+                    Text(
+                        "Slide ${pageIndex + 1} / $pageCount",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onToggleAutoPlay) {
+                        Icon(
+                            if (autoPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = "Toggle Auto-Play",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Surface(color = Color.Black.copy(alpha = 0.78f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PresentationTransition.entries.forEach { t ->
+                            FilterChip(
+                                selected = transition == t,
+                                onClick = { onChangeTransition(t) },
+                                label = { Text(t.label) },
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(onClick = onPrev, enabled = pageIndex > 0) {
+                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
+                            Text("Previous")
+                        }
+                        Button(onClick = onNext, enabled = pageIndex < pageCount - 1) {
+                            Text("Next")
+                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

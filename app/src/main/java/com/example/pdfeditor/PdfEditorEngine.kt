@@ -5,8 +5,15 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import com.example.ocr.OcrEngine
 import com.example.ocr.OcrLanguage
+import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSString
+import com.tom_roush.pdfbox.pdfparser.PDFStreamParser
+import com.tom_roush.pdfbox.pdfwriter.ContentStreamWriter
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -398,21 +405,32 @@ object PdfEditorEngine {
                 val pageW = box.width
                 val pageH = box.height
 
-                PDPageContentStream(
-                    doc,
-                    page,
-                    PDPageContentStream.AppendMode.APPEND,
-                    true,
-                    true
-                ).use { cs ->
-                    for (el in pageElements) {
-                        when (el) {
-                            is TextElement -> drawTextElement(cs, el, originX, originY, pageW, pageH)
-                            is ImageElement -> drawImageElement(doc, cs, el, originX, originY, pageW, pageH)
-                            is MarkupElement -> drawMarkupElement(cs, el, originX, originY, pageW, pageH)
-                            is FreehandElement -> drawFreehandElement(cs, el, originX, originY, pageW, pageH)
-                            is ShapeElement -> drawShapeElement(cs, el, originX, originY, pageW, pageH)
-                            is StickyNoteElement -> drawStickyNoteElement(cs, el, originX, originY, pageW, pageH)
+                val directStreamCandidates = pageElements.filterIsInstance<TextElement>()
+                    .filter { it.isDirectStreamEdit && !it.originalSourceText.isNullOrBlank() }
+                val directEditedIds = if (directStreamCandidates.isNotEmpty()) {
+                    rewritePageTextStreamDirect(doc, page, directStreamCandidates)
+                } else {
+                    emptySet()
+                }
+
+                val remainingElements = pageElements.filterNot { it.id in directEditedIds }
+                if (remainingElements.isNotEmpty()) {
+                    PDPageContentStream(
+                        doc,
+                        page,
+                        PDPageContentStream.AppendMode.APPEND,
+                        true,
+                        true
+                    ).use { cs ->
+                        for (el in remainingElements) {
+                            when (el) {
+                                is TextElement -> drawTextElement(cs, el, originX, originY, pageW, pageH)
+                                is ImageElement -> drawImageElement(doc, cs, el, originX, originY, pageW, pageH)
+                                is MarkupElement -> drawMarkupElement(cs, el, originX, originY, pageW, pageH)
+                                is FreehandElement -> drawFreehandElement(cs, el, originX, originY, pageW, pageH)
+                                is ShapeElement -> drawShapeElement(cs, el, originX, originY, pageW, pageH)
+                                is StickyNoteElement -> drawStickyNoteElement(cs, el, originX, originY, pageW, pageH)
+                            }
                         }
                     }
                 }
@@ -420,6 +438,93 @@ object PdfEditorEngine {
             doc.save(outputFile)
             doc.numberOfPages
         }
+    }
+
+    /**
+     * Modifies genuine PDF text objects (`Tj`, `'`, `"`, and `TJ` arrays) directly inside the
+     * page content stream rather than drawing opaque rectangles over old text.
+     * Returns the set of [TextElement.id] values successfully rewritten in-stream.
+     */
+    private fun rewritePageTextStreamDirect(
+        doc: PDDocument,
+        page: PDPage,
+        edits: List<TextElement>
+    ): Set<String> {
+        val replacedIds = mutableSetOf<String>()
+        runCatching {
+            val parser = PDFStreamParser(page)
+            parser.parse()
+            val tokens = parser.tokens.toMutableList()
+            var modifiedStream = false
+
+            for (edit in edits) {
+                val target = edit.originalSourceText?.trim().orEmpty()
+                if (target.isEmpty()) continue
+                val replacement = sanitizeWinAnsi(edit.text).replace("\n", " ")
+
+                var matchedThisEdit = false
+                for (i in tokens.indices) {
+                    val token = tokens[i]
+                    if (token !is Operator) continue
+                    val opName = token.name
+
+                    if ((opName == "Tj" || opName == "'" || opName == "\"") && i > 0) {
+                        val prev = tokens[i - 1]
+                        if (prev is COSString) {
+                            val currentStr = prev.string
+                            if (currentStr == target || currentStr.trim() == target) {
+                                tokens[i - 1] = COSString(replacement)
+                                matchedThisEdit = true
+                                modifiedStream = true
+                                break
+                            } else if (target.length >= 3 && currentStr.contains(target)) {
+                                tokens[i - 1] = COSString(currentStr.replaceFirst(target, replacement))
+                                matchedThisEdit = true
+                                modifiedStream = true
+                                break
+                            }
+                        }
+                    } else if (opName == "TJ" && i > 0) {
+                        val prev = tokens[i - 1]
+                        if (prev is COSArray) {
+                            val combined = buildString {
+                                for (k in 0 until prev.size()) {
+                                    val item = prev.getObject(k)
+                                    if (item is COSString) append(item.string)
+                                }
+                            }
+                            if (combined == target || combined.trim() == target) {
+                                val newArr = COSArray().apply { add(COSString(replacement)) }
+                                tokens[i - 1] = newArr
+                                matchedThisEdit = true
+                                modifiedStream = true
+                                break
+                            } else if (target.length >= 3 && combined.contains(target)) {
+                                val updated = combined.replaceFirst(target, replacement)
+                                val newArr = COSArray().apply { add(COSString(updated)) }
+                                tokens[i - 1] = newArr
+                                matchedThisEdit = true
+                                modifiedStream = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if (matchedThisEdit) {
+                    replacedIds.add(edit.id)
+                }
+            }
+
+            if (modifiedStream) {
+                val updatedStream = PDStream(doc)
+                updatedStream.createOutputStream().use { out ->
+                    val writer = ContentStreamWriter(out)
+                    writer.writeTokens(tokens)
+                }
+                page.setContents(updatedStream)
+            }
+        }
+        return replacedIds
     }
 
     private fun resolvePdfFont(family: PdfFontStyleFamily, isBold: Boolean, isItalic: Boolean): PDFont {

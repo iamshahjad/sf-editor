@@ -22,12 +22,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import kotlin.math.min
 
 enum class OcrLanguage(val label: String) {
     ENGLISH_LATIN("English / Latin"),
     HINDI_DEVANAGARI("Hindi (हिन्दी)"),
-    MULTILINGUAL("Multilingual (EN + HI)")
+    MULTILINGUAL("Multilingual (EN + HI)"),
+    HANDWRITING_NOTES("Handwriting (Notes)")
 }
 
 data class OcrLineBox(
@@ -70,8 +74,60 @@ object OcrEngine {
                         imageHeight = bitmap.height
                     )
                 }
+                OcrLanguage.HANDWRITING_NOTES -> {
+                    val enhanced = preprocessHandwritingBitmap(bitmap)
+                    try {
+                        val handImg = InputImage.fromBitmap(enhanced, 0)
+                        val latin = runLatin(handImg, bitmap.width, bitmap.height)
+                        val hindi = runDevanagari(handImg, bitmap.width, bitmap.height)
+                        val combinedText = buildString {
+                            if (latin.fullText.isNotBlank()) append(latin.fullText)
+                            if (hindi.fullText.isNotBlank() && hindi.fullText != latin.fullText) {
+                                if (isNotEmpty()) append("\n\n--- Devanagari / Hindi ---\n")
+                                append(hindi.fullText)
+                            }
+                        }
+                        OcrPageResult(
+                            fullText = combinedText,
+                            lines = (latin.lines + hindi.lines).distinctBy { it.text },
+                            imageWidth = bitmap.width,
+                            imageHeight = bitmap.height
+                        )
+                    } finally {
+                        if (enhanced !== bitmap && !enhanced.isRecycled) enhanced.recycle()
+                    }
+                }
             }
         }
+
+    /**
+     * Enhances handwritten pen ink against paper background (and suppresses light notebook lines)
+     * before feeding the bitmap into on-device ML Kit recognizers.
+     */
+    private fun preprocessHandwritingBitmap(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val cm = ColorMatrix().apply {
+            setSaturation(0f) // Convert to clean grayscale
+            val contrast = 1.48f
+            val brightness = -38f
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        contrast, 0f, 0f, 0f, brightness,
+                        0f, contrast, 0f, 0f, brightness,
+                        0f, 0f, contrast, 0f, brightness,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(cm)
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
 
     private suspend fun runLatin(image: InputImage, w: Int, h: Int): OcrPageResult {
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -106,7 +162,7 @@ object OcrEngine {
     suspend fun recognizePdfPages(
         pdfFile: File,
         language: OcrLanguage,
-        maxPages: Int = 8
+        maxPages: Int = 25
     ): Pair<String, List<Pair<Bitmap, OcrPageResult>>> = withContext(Dispatchers.IO) {
         val fullBuilder = StringBuilder()
         val renderedPages = mutableListOf<Pair<Bitmap, OcrPageResult>>()

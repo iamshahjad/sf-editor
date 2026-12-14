@@ -26,12 +26,19 @@ import java.io.File
 @Composable
 fun ScannerScreen(
     container: SfEditorContainer,
+    initialMode: ScanMode? = null,
     onNavigateBack: () -> Unit,
     onOpenDocument: (Long) -> Unit
 ) {
     val vm: ScannerViewModel = viewModel(factory = ScannerViewModel.Factory(container))
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LaunchedEffect(initialMode) {
+        if (initialMode != null && state.pages.isEmpty() && state.mode != initialMode) {
+            vm.setMode(initialMode)
+        }
+    }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -48,6 +55,7 @@ fun ScannerScreen(
     }
 
     var showSaveShareSheet by remember { mutableStateOf(false) }
+    var showQualityCheckerSheet by remember { mutableStateOf(false) }
 
     fun launchAndroidShareSheet(files: List<File>, mimeType: String) {
         if (files.isEmpty()) return
@@ -145,16 +153,40 @@ fun ScannerScreen(
                 onRunOcr = vm::runOcrOnCurrentPage,
                 onClearOcr = vm::clearOcrResult,
                 onDismissBanner = vm::clearBanner,
+                onAutoName = vm::runAutoDocumentNaming,
+                onSelectIdCardPreset = vm::setIdCardPreset,
+                onSmartClean = { vm.runSmartCleanCurrentPage(refreshQualityAfter = false) },
+                onOpenQualityCheck = {
+                    showQualityCheckerSheet = true
+                    vm.runQualityCheck(state.qualityTargetKb)
+                },
                 onQuickSavePdf = {
-                    vm.saveScan(
-                        customName = state.documentTitle,
-                        format = ExportFormat.PDF,
-                        quality = ExportQuality.HIGH
-                    )
+                    showQualityCheckerSheet = true
+                    vm.runQualityCheck(state.qualityTargetKb)
                 },
                 onOpenSaveShareSheet = { showSaveShareSheet = true }
             )
         }
+    }
+
+    if (showQualityCheckerSheet) {
+        SmartDocumentQualitySheet(
+            report = state.qualityReport,
+            isAnalyzing = state.isAnalyzingQuality,
+            selectedTargetKb = state.qualityTargetKb,
+            onSelectTargetKb = { kb -> vm.runQualityCheck(kb) },
+            onRunSmartClean = { vm.runSmartCleanCurrentPage(refreshQualityAfter = true) },
+            onAdjustCrop = { vm.openCropEditor(state.selectedPageIndex) },
+            onRetakePage = { vm.startRetakePage(state.selectedPageIndex) },
+            onSaveCompressed = { quality ->
+                vm.saveScan(
+                    customName = state.documentTitle,
+                    format = ExportFormat.PDF,
+                    quality = quality
+                )
+            },
+            onDismiss = { showQualityCheckerSheet = false }
+        )
     }
 
     if (showSaveShareSheet) {

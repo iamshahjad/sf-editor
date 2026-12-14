@@ -52,7 +52,9 @@ data class TextElement(
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val backgroundPatchColorArgb: Int = 0xFFFFFFFF.toInt(),
-    val originalBlockId: String? = null
+    val originalBlockId: String? = null,
+    val originalSourceText: String? = null,
+    val isDirectStreamEdit: Boolean = false
 ) : PdfAnnotationElement
 
 data class ImageElement(

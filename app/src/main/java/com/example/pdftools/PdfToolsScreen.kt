@@ -4,8 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,39 +27,55 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.DynamicForm
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -71,11 +90,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
@@ -132,7 +155,20 @@ enum class PdfToolId(val title: String, val subtitle: String, val icon: ImageVec
     PAGE_NUMBERS("Page Numbers", "Stamp page numbering", Icons.Filled.FormatListNumbered, Cobalt600),
     WATERMARK("Watermark", "Diagonal stamp overlay", Icons.Filled.BrandingWatermark, TealCyan),
     HEADER_FOOTER("Header & Footer", "Add top/bottom text", Icons.Filled.Title, IndigoAccent),
-    REPAIR_PDF("Repair PDF", "Rebuild PDF structure", Icons.Filled.Build, AmberGold)
+    REPAIR_PDF("Repair PDF", "Rebuild PDF structure", Icons.Filled.Build, AmberGold),
+
+    // Professional P0 Tools
+    FORM_FILLER("PDF Form Filler", "AcroForm fields & text", Icons.Filled.DynamicForm, Cobalt600),
+    REDACT_PDF("PDF Redaction", "Permanently scrub text", Icons.Filled.VisibilityOff, CrimsonRed),
+    BATCH_PROCESS("Batch PDF Tools", "Bulk compress/rotate/rename", Icons.Filled.Workspaces, IndigoAccent),
+    CROP_PDF("PDF Page Crop", "Trim margins & ratios", Icons.Filled.Crop, TealCyan),
+    FLATTEN_PDF("Flatten PDF", "Lock forms & signatures", Icons.Filled.Layers, EmeraldSuccess),
+
+    // Phase 2 Advanced Professional PDF Tools
+    COMPARE_PDF("Compare PDFs", "Side-by-side text diff", Icons.Filled.Compare, IndigoAccent),
+    BATES_NUMBERING("Bates Numbering", "Sequential legal stamps", Icons.Filled.Numbers, Cobalt600),
+    BOOKLET_PDF("PDF Booklet", "Printable 2-up layout", Icons.Filled.MenuBook, TealCyan),
+    ACCESSIBILITY_CHECK("Accessibility Check", "Audit & fix PDF/UA", Icons.Filled.AccessibilityNew, EmeraldSuccess)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,7 +182,16 @@ fun PdfToolsScreen(
     onOpenScanner: () -> Unit,
     onOpenEditorForDoc: (Long, Boolean) -> Unit,
     onOpenWatermarkStudio: (Long) -> Unit = {},
-    onOpenSecurityWorkspace: (SecurityMetadataTool, Long) -> Unit = { _, _ -> }
+    onOpenSecurityWorkspace: (SecurityMetadataTool, Long) -> Unit = { _, _ -> },
+    onOpenFormFiller: (Long) -> Unit = {},
+    onOpenRedaction: (Long) -> Unit = {},
+    onOpenPageCrop: (Long) -> Unit = {},
+    onOpenQrScanner: () -> Unit = {},
+    onOpenIdCardScanner: () -> Unit = {},
+    onOpenComparePdf: () -> Unit = {},
+    onOpenAccessibilityChecker: () -> Unit = {},
+    onOpenTranslator: () -> Unit = {},
+    onOpenHandwritingOcr: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -185,6 +230,24 @@ fun PdfToolsScreen(
                             pickedDonorDoc = null
                             onOpenWatermarkStudio(doc.id)
                         }
+                        targetTool == PdfToolId.FORM_FILLER -> {
+                            activeTool = null
+                            pickedPrimaryDoc = null
+                            pickedDonorDoc = null
+                            onOpenFormFiller(doc.id)
+                        }
+                        targetTool == PdfToolId.REDACT_PDF -> {
+                            activeTool = null
+                            pickedPrimaryDoc = null
+                            pickedDonorDoc = null
+                            onOpenRedaction(doc.id)
+                        }
+                        targetTool == PdfToolId.CROP_PDF -> {
+                            activeTool = null
+                            pickedPrimaryDoc = null
+                            pickedDonorDoc = null
+                            onOpenPageCrop(doc.id)
+                        }
                         securityTool != null -> {
                             activeTool = null
                             pickedPrimaryDoc = null
@@ -206,13 +269,13 @@ fun PdfToolsScreen(
         }
     }
 
-    // Native Android System File Manager (Multi-select) for Merge PDF
+    // Native Android System File Manager (Multi-select) for Merge PDF & Batch PDF Processing
     val multiPdfPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         val targetTool = pendingToolName?.let { runCatching { PdfToolId.valueOf(it) }.getOrNull() } ?: activeTool
         pendingToolName = null
-        if (uris.isNotEmpty() && targetTool == PdfToolId.MERGE) {
+        if (uris.isNotEmpty() && (targetTool == PdfToolId.MERGE || targetTool == PdfToolId.BATCH_PROCESS || targetTool == PdfToolId.BATES_NUMBERING)) {
             scope.launch {
                 isRunning = true
                 errorMessage = null
@@ -221,13 +284,13 @@ fun PdfToolsScreen(
                         context.takePersistableReadPermissionSafe(uri)
                         container.repository.importFromSafUri(uri)
                     }
-                    val combined = if (activeTool == PdfToolId.MERGE) {
+                    val combined = if (activeTool == targetTool) {
                         (pickedMergeDocs + imported).distinctBy { it.id }
                     } else {
                         imported
                     }
                     pickedMergeDocs = combined
-                    activeTool = PdfToolId.MERGE
+                    activeTool = targetTool
                 } catch (e: Exception) {
                     errorMessage = e.localizedMessage ?: "Failed to load selected PDFs."
                 } finally {
@@ -347,8 +410,10 @@ fun PdfToolsScreen(
                     arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
                 )
             }
-            PdfToolId.MERGE -> {
-                pendingToolName = PdfToolId.MERGE.name
+            PdfToolId.COMPARE_PDF -> onOpenComparePdf()
+            PdfToolId.ACCESSIBILITY_CHECK -> onOpenAccessibilityChecker()
+            PdfToolId.MERGE, PdfToolId.BATCH_PROCESS, PdfToolId.BATES_NUMBERING -> {
+                pendingToolName = tool.name
                 multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
             }
             else -> {
@@ -366,6 +431,11 @@ fun PdfToolsScreen(
     }
 
     val sections = listOf(
+        "Professional PDF Tools" to listOf(
+            PdfToolId.FORM_FILLER, PdfToolId.REDACT_PDF, PdfToolId.BATCH_PROCESS,
+            PdfToolId.CROP_PDF, PdfToolId.FLATTEN_PDF, PdfToolId.COMPARE_PDF,
+            PdfToolId.BATES_NUMBERING, PdfToolId.BOOKLET_PDF, PdfToolId.ACCESSIBILITY_CHECK
+        ),
         "PDF Management" to listOf(
             PdfToolId.MERGE, PdfToolId.SPLIT, PdfToolId.COMPRESS, PdfToolId.ROTATE,
             PdfToolId.DELETE_PAGES, PdfToolId.REORDER_PAGES, PdfToolId.EXTRACT_PAGES,
@@ -436,29 +506,75 @@ fun PdfToolsScreen(
                 }
             }
 
-            // Quick Smart Suites (OCR, Sign, Scan, Optional AI)
+            // Quick Smart Suites (OCR, Optional AI, ID Card Scanner, QR & Barcode, Translate, Handwriting) — 3-column grid
             item {
                 SfSectionHeader(title = "Smart Suites")
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SfToolActionTile(
-                        title = "OCR Scanner",
-                        subtitle = "Offline EN & Hindi",
-                        icon = Icons.Filled.DocumentScanner,
-                        accentColor = TealCyan,
-                        testTagName = "tools_open_ocr",
-                        onClick = onOpenOcr,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SfToolActionTile(
-                        title = "AI Assistant",
-                        subtitle = "Optional online Gemini",
-                        icon = Icons.Filled.AutoAwesome,
-                        accentColor = IndigoAccent,
-                        testTagName = "tools_open_ai",
-                        onClick = onOpenAi,
-                        modifier = Modifier.weight(1f)
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PdfToolkitThreeColTile(
+                            title = "OCR Scanner",
+                            subtitle = "Offline EN & Hindi",
+                            icon = Icons.Filled.DocumentScanner,
+                            accentColor = TealCyan,
+                            testTagName = "tools_open_ocr",
+                            onClick = onOpenOcr,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PdfToolkitThreeColTile(
+                            title = "AI Assistant",
+                            subtitle = "Optional online Gemini",
+                            icon = Icons.Filled.AutoAwesome,
+                            accentColor = IndigoAccent,
+                            testTagName = "tools_open_ai",
+                            onClick = onOpenAi,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PdfToolkitThreeColTile(
+                            title = "ID Card Scanner",
+                            subtitle = "Front & back 1-page",
+                            icon = Icons.Filled.Badge,
+                            accentColor = Cobalt600,
+                            testTagName = "tools_open_id_card",
+                            onClick = onOpenIdCardScanner,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PdfToolkitThreeColTile(
+                            title = "QR & Barcode",
+                            subtitle = "Fast offline scanner",
+                            icon = Icons.Filled.QrCodeScanner,
+                            accentColor = EmeraldSuccess,
+                            testTagName = "tools_open_qr",
+                            onClick = onOpenQrScanner,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PdfToolkitThreeColTile(
+                            title = "Translate EN ↔ HI",
+                            subtitle = "Offline doc translator",
+                            icon = Icons.Filled.Translate,
+                            accentColor = IndigoAccent,
+                            testTagName = "tools_open_translator",
+                            onClick = onOpenTranslator,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PdfToolkitThreeColTile(
+                            title = "Handwriting OCR",
+                            subtitle = "Notes to text & PDF",
+                            icon = Icons.Filled.Draw,
+                            accentColor = AmberGold,
+                            testTagName = "tools_open_handwriting_ocr",
+                            onClick = onOpenHandwritingOcr,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -466,14 +582,14 @@ fun PdfToolsScreen(
                 item {
                     SfSectionHeader(title = sectionTitle)
                 }
-                val chunked = tools.chunked(2)
-                items(chunked) { pair ->
+                val chunked = tools.chunked(3)
+                items(chunked) { rowTools ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        pair.forEach { tool ->
-                            SfToolActionTile(
+                        rowTools.forEach { tool ->
+                            PdfToolkitThreeColTile(
                                 title = tool.title,
                                 subtitle = tool.subtitle,
                                 icon = tool.icon,
@@ -483,7 +599,7 @@ fun PdfToolsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        repeat(3 - rowTools.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -492,12 +608,144 @@ fun PdfToolsScreen(
     }
 
     val currentActiveTool = activeTool
+    if (currentActiveTool == PdfToolId.BATCH_PROCESS && pickedMergeDocs.isNotEmpty()) {
+        BatchPdfProcessorDialog(
+            docs = pickedMergeDocs,
+            container = container,
+            onAddMorePdfs = {
+                pendingToolName = PdfToolId.BATCH_PROCESS.name
+                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
+            onReplacePdfs = {
+                activeTool = null
+                pickedMergeDocs = emptyList()
+                pendingToolName = PdfToolId.BATCH_PROCESS.name
+                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+            },
+            onDismiss = {
+                activeTool = null
+                pickedMergeDocs = emptyList()
+            },
+            onCompleted = { result, summaryText ->
+                activeTool = null
+                pickedMergeDocs = emptyList()
+                statusMessage = summaryText
+                lastOutputDocId = result.savedDocumentId
+                exportResultSource = result
+            }
+        )
+    }
+
+    if (currentActiveTool == PdfToolId.BATES_NUMBERING && pickedMergeDocs.isNotEmpty()) {
+        BatesNumberingDialog(
+            fileNames = pickedMergeDocs.map { it.name },
+            onDismiss = {
+                activeTool = null
+                pickedMergeDocs = emptyList()
+            },
+            onConfirm = { config, mergeIntoSingle ->
+                val files = pickedMergeDocs.map { File(it.filePath) }
+                activeTool = null
+                pickedMergeDocs = emptyList()
+                scope.launch {
+                    isRunning = true
+                    errorMessage = null
+                    try {
+                        val batesRes = PdfPhase2Engine.applyBatesNumbering(
+                            inputFiles = files,
+                            config = config,
+                            outputDir = container.fileManager.documentsDir,
+                            mergeIntoSingleFile = mergeIntoSingle
+                        )
+                        val registered = batesRes.outputFiles.map { out ->
+                            container.repository.registerLocalFile(out, out.name, "application/pdf", batesRes.totalPagesStamped)
+                        }
+                        val primaryDoc = registered.firstOrNull()
+                        statusMessage = "Bates stamped ${batesRes.firstStamp} → ${batesRes.lastStamp} (${batesRes.totalPagesStamped} pages)"
+                        lastOutputDocId = primaryDoc?.id
+                        exportResultSource = ExportSource(
+                            title = "Bates Numbering Applied",
+                            summary = "${batesRes.firstStamp} to ${batesRes.lastStamp} • ${batesRes.totalPagesStamped} pages",
+                            baseName = primaryDoc?.name?.substringBeforeLast('.') ?: "Bates_Stamped",
+                            files = batesRes.outputFiles,
+                            sourceKind = ExportSourceKind.PDF,
+                            defaultFormat = ExportOutputFormat.PDF,
+                            savedDocumentId = primaryDoc?.id,
+                            pageCount = batesRes.totalPagesStamped
+                        )
+                    } catch (e: Exception) {
+                        errorMessage = e.localizedMessage ?: "Bates numbering failed."
+                    } finally {
+                        isRunning = false
+                    }
+                }
+            }
+        )
+    }
+
+    if (currentActiveTool == PdfToolId.BOOKLET_PDF && pickedPrimaryDoc != null) {
+        val doc = pickedPrimaryDoc!!
+        BookletCreatorDialog(
+            fileName = doc.name,
+            pageCount = doc.pageCount.coerceAtLeast(1),
+            onDismiss = {
+                activeTool = null
+                pickedPrimaryDoc = null
+            },
+            onConfirm = { showFoldGuide ->
+                activeTool = null
+                pickedPrimaryDoc = null
+                scope.launch {
+                    isRunning = true
+                    errorMessage = null
+                    try {
+                        val out = container.fileManager.createUniqueFile(
+                            container.fileManager.documentsDir,
+                            "${doc.name.substringBeforeLast('.')}_Booklet",
+                            "pdf"
+                        )
+                        val spreadCount = PdfPhase2Engine.createPdfBooklet(
+                            inputFile = File(doc.filePath),
+                            outputFile = out,
+                            showCenterFoldGuide = showFoldGuide
+                        )
+                        val saved = container.repository.registerLocalFile(out, out.name, "application/pdf", spreadCount)
+                        statusMessage = "Created printable 2-up booklet (${saved.name}, $spreadCount spreads)"
+                        lastOutputDocId = saved.id
+                        exportResultSource = ExportSource(
+                            title = "Printable PDF Booklet Ready",
+                            summary = "${saved.name} • $spreadCount two-up Landscape A4 sheet sides",
+                            baseName = out.nameWithoutExtension,
+                            files = listOf(out),
+                            sourceKind = ExportSourceKind.PDF,
+                            defaultFormat = ExportOutputFormat.PDF,
+                            savedDocumentId = saved.id,
+                            pageCount = spreadCount
+                        )
+                    } catch (e: Exception) {
+                        errorMessage = e.localizedMessage ?: "Booklet creation failed."
+                    } finally {
+                        isRunning = false
+                    }
+                }
+            }
+        )
+    }
+
     val hasPickedFreshPdf = when (currentActiveTool) {
         null,
         PdfToolId.WATERMARK,
         PdfToolId.ADD_PASSWORD,
         PdfToolId.REMOVE_PASSWORD,
-        PdfToolId.EDIT_METADATA -> false
+        PdfToolId.EDIT_METADATA,
+        PdfToolId.FORM_FILLER,
+        PdfToolId.REDACT_PDF,
+        PdfToolId.CROP_PDF,
+        PdfToolId.BATCH_PROCESS,
+        PdfToolId.COMPARE_PDF,
+        PdfToolId.BATES_NUMBERING,
+        PdfToolId.BOOKLET_PDF,
+        PdfToolId.ACCESSIBILITY_CHECK -> false
         PdfToolId.MERGE -> pickedMergeDocs.isNotEmpty()
         else -> pickedPrimaryDoc != null
     }
@@ -592,6 +840,7 @@ private fun PdfToolRunnerDialog(
 
     var headerText by remember(pickedDoc?.id) { mutableStateOf("") }
     var footerText by remember(pickedDoc?.id) { mutableStateOf("") }
+    var deepStaticFlatten by remember(pickedDoc?.id) { mutableStateOf(false) }
 
     // Graceful edge-case validation based on freshly opened PDF's page count
     val pageCount = pickedDoc?.pageCount ?: 0
@@ -890,6 +1139,31 @@ private fun PdfToolRunnerDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        PdfToolId.FLATTEN_PDF -> {
+                            Text(
+                                "Permanently locks interactive form fields, signatures, and annotations so they cannot be edited or moved.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Deep Static Flatten (Image Pages)", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        "Converts every page into a non-editable static sheet for maximum security.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = deepStaticFlatten,
+                                    onCheckedChange = { deepStaticFlatten = it }
+                                )
+                            }
                         }
                         else -> Unit
                     }
@@ -1190,6 +1464,27 @@ private fun PdfToolRunnerDialog(
                                     pageCount = pages
                                 )
                             }
+                            PdfToolId.FLATTEN_PDF -> {
+                                val out = fm.createUniqueFile(fm.documentsDir, "${stem}_Flattened", "pdf")
+                                val pages = PdfProEngine.flattenPdf(inputFile = srcFile, deepRasterize = deepStaticFlatten, outputFile = out)
+                                val saved = repo.registerLocalFile(
+                                    file = out,
+                                    displayName = out.name,
+                                    mimeType = "application/pdf",
+                                    pageCount = pages,
+                                    activityAction = "Flattened"
+                                )
+                                ExportSource(
+                                    title = "PDF Flattened Successfully",
+                                    summary = "${if (deepStaticFlatten) "Deep static" else "Form & annotation"} flatten • $pages page(s) • ${saved.name}",
+                                    baseName = out.nameWithoutExtension,
+                                    files = listOf(out),
+                                    sourceKind = ExportSourceKind.PDF,
+                                    defaultFormat = ExportOutputFormat.PDF,
+                                    savedDocumentId = saved.id,
+                                    pageCount = pages
+                                )
+                            }
                             else -> error("Unsupported tool")
                         }
                     }
@@ -1201,3 +1496,67 @@ private fun PdfToolRunnerDialog(
         }
     )
 }
+
+@Composable
+private fun PdfToolkitThreeColTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    testTagName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .testTag(testTagName)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+

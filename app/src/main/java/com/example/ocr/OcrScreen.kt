@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,13 +77,15 @@ import java.io.File
 fun OcrScreen(
     container: SfEditorContainer,
     onBack: () -> Unit,
-    onOpenDocument: (Long) -> Unit
+    onOpenDocument: (Long) -> Unit,
+    initialLanguage: OcrLanguage = OcrLanguage.ENGLISH_LATIN,
+    onOpenTranslator: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val history by container.repository.ocrHistory.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    var selectedLanguage by remember { mutableStateOf(OcrLanguage.ENGLISH_LATIN) }
+    var selectedLanguage by remember { mutableStateOf(initialLanguage) }
     var extractedText by remember { mutableStateOf("") }
     var searchWithinText by remember { mutableStateOf("") }
     var sourceLabel by remember { mutableStateOf("No source selected") }
@@ -317,6 +320,19 @@ fun OcrScreen(
                     Icon(Icons.Filled.Description, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text("Save TXT")
+                }
+            }
+
+            if (extractedText.isNotBlank()) {
+                OutlinedButton(
+                    onClick = { onOpenTranslator(extractedText) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ocr_translate_btn")
+                ) {
+                    Icon(Icons.Filled.Translate, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Translate Extracted Text (English ↔ Hindi)")
                 }
             }
 

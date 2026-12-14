@@ -1,5 +1,8 @@
 package com.example.ai
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -35,6 +38,8 @@ import java.io.File
 private const val TAG = "AiDocumentViewModel"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MAX_EXTRACT_PAGES = 60
+private const val MAX_EXTRACT_CHARS = 22_000
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -50,13 +55,38 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-enum class AiDocumentAction(val label: String, val instruction: String) {
-    SUMMARIZE("Summarize", "Provide a clear, structured executive summary of this document with key takeaways."),
-    NOTES("Auto Notes", "Generate clean, organized study/meeting notes with bullet points and section headings."),
-    EXTRACT_KEY_INFO("Extract Info", "Extract all important dates, names, monetary amounts, deadlines, contact details, and action items."),
-    EXPLAIN("Explain Text", "Explain the main ideas and any technical or legal jargon in simple, plain language."),
-    TRANSLATE_HINDI("Translate -> Hindi", "Translate this document text accurately into natural Hindi (Devanagari script)."),
-    TRANSLATE_ENGLISH("Translate -> English", "Translate this document text accurately into clear, natural English.")
+enum class DocumentIntelligenceTool(
+    val title: String,
+    val shortTitle: String,
+    val subtitle: String,
+    val requiresOnlineAi: Boolean = true
+) {
+    ASK_PDF("Ask Your PDF", "Ask PDF", "Interactive Q&A chat over your PDF"),
+    SUMMARIZE_PDF("Summarize PDF", "Summarize", "Short, medium or detailed summaries"),
+    IMPORTANT_POINTS("Extract Important Points", "Key Points", "Exam-ready takeaways & bullets"),
+    PDF_TO_MCQ("PDF to MCQ", "PDF to MCQ", "MCQs with answers & explanations"),
+    PDF_TO_NOTES("PDF to Notes", "Study Notes", "Structured revision study notes"),
+    PDF_TRANSLATION("PDF Translation", "Translate", "Context-aware English ↔ Hindi"),
+    EXTRACT_TABLES("Extract Tables", "Tables/CSV", "Detect tables & export clean CSV"),
+    EXTRACT_IMAGES("Extract Images", "Extract Imgs", "Save embedded PDF images to Gallery", requiresOnlineAi = false),
+    AI_COMPARE_DOCS("Compare Docs with AI", "AI Compare", "Semantic diff of Document A vs B"),
+    EXPLAIN_TEXT("Explain Difficult Text", "Explain", "Simple English or Hindi explanations")
+}
+
+enum class SummaryDepth(val label: String, val instruction: String) {
+    SHORT("Short", "Provide a concise 5-bullet executive summary covering the core thesis and main facts."),
+    MEDIUM("Medium", "Provide a clear, balanced section-wise summary with key takeaways and important figures."),
+    DETAILED("Detailed", "Provide a comprehensive, in-depth section-by-section summary preserving all key arguments, definitions, dates, and conclusions.")
+}
+
+enum class AiTranslateDirection(val label: String, val instruction: String) {
+    EN_TO_HI("English → हिंदी", "Translate the following document text naturally and accurately into clear Hindi (Devanagari script), preserving paragraph structure and technical meaning."),
+    HI_TO_EN("हिंदी → English", "Translate the following Hindi document text naturally and accurately into clear, fluent English, preserving paragraph structure and meaning.")
+}
+
+enum class ExplainLanguage(val label: String, val instruction: String) {
+    ENGLISH("Simple English", "Explain this difficult passage in very simple, beginner-friendly English with an everyday example and a short glossary of tough terms."),
+    HINDI("सरल हिंदी", "Explain this difficult passage in simple, easy-to-understand Hindi (Devanagari script) with a relatable example and plain meanings of tough terms.")
 }
 
 data class AiChatMessage(
@@ -73,11 +103,22 @@ sealed interface AiUiState {
 }
 
 data class AiAssistantScreenState(
+    val activeTool: DocumentIntelligenceTool = DocumentIntelligenceTool.ASK_PDF,
     val documentTitle: String = "",
+    val selectedPdfFile: File? = null,
     val extractedSourceText: String = "",
+    val secondDocTitle: String = "",
+    val secondSourceText: String = "",
+    val summaryDepth: SummaryDepth = SummaryDepth.MEDIUM,
+    val mcqCount: Int = 10,
+    val translateDirection: AiTranslateDirection = AiTranslateDirection.EN_TO_HI,
+    val explainLanguage: ExplainLanguage = ExplainLanguage.ENGLISH,
     val aiState: AiUiState = AiUiState.Idle,
     val chatMessages: List<AiChatMessage> = emptyList(),
-    val isExtractingText: Boolean = false
+    val isExtractingText: Boolean = false,
+    val extractedImages: List<ExtractedPdfImage> = emptyList(),
+    val isExtractingImages: Boolean = false,
+    val imageExtractionNotice: String? = null
 )
 
 class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel() {
@@ -97,9 +138,9 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
             },
             systemInstruction = content {
                 text(
-                    "You are a concise, accurate document assistant inside SF PDF Tools. " +
-                        "Answer strictly based on the document text explicitly shared by the user. " +
-                        "If information is not in the document, state that clearly."
+                    "You are an accurate, student- and professional-friendly Document Intelligence assistant inside SF PDF Tools. " +
+                        "Base your answers strictly on the document text explicitly shared by the user. " +
+                        "Format cleanly with clear headings and bullet points. Never fabricate facts missing from the text."
                 )
             }
         )
@@ -110,6 +151,49 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
 
     private val fallbackModel by lazy {
         createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    fun selectTool(tool: DocumentIntelligenceTool) {
+        _state.update {
+            it.copy(
+                activeTool = tool,
+                aiState = if (it.aiState is AiUiState.Error) AiUiState.Idle else it.aiState
+            )
+        }
+    }
+
+    fun setSummaryDepth(depth: SummaryDepth) {
+        _state.update { it.copy(summaryDepth = depth) }
+    }
+
+    fun setMcqCount(count: Int) {
+        _state.update { it.copy(mcqCount = count.coerceIn(5, 30)) }
+    }
+
+    fun setTranslateDirection(direction: AiTranslateDirection) {
+        _state.update { it.copy(translateDirection = direction) }
+    }
+
+    fun setExplainLanguage(language: ExplainLanguage) {
+        _state.update { it.copy(explainLanguage = language) }
+    }
+
+    fun updateSourceText(manualText: String) {
+        _state.update { it.copy(extractedSourceText = manualText) }
+    }
+
+    fun updateSecondSourceText(manualText: String) {
+        _state.update { it.copy(secondSourceText = manualText) }
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        return runCatching {
+            val cm = container.appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -138,7 +222,7 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    fun loadDocumentText(documentId: Long) {
+    fun loadDocumentText(documentId: Long, isSecondDoc: Boolean = false) {
         viewModelScope.launch {
             _state.update { it.copy(isExtractingText = true, aiState = AiUiState.Idle) }
             val entity = container.repository.getDocumentById(documentId)
@@ -146,42 +230,197 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
                 _state.update { it.copy(isExtractingText = false) }
                 return@launch
             }
-            val text = withContext(Dispatchers.IO) {
-                val file = File(entity.filePath)
-                if (!file.exists()) return@withContext ""
-                when {
-                    entity.name.endsWith(".txt", true) -> file.readText().take(18_000)
-                    entity.name.endsWith(".pdf", true) -> runCatching {
-                        PDDocument.load(file).use { PDFTextStripper().getText(it).trim().take(18_000) }
-                    }.getOrDefault("")
-                    else -> ""
+            val file = File(entity.filePath)
+            loadLocalFileInternal(file = file, displayName = entity.name, isSecondDoc = isSecondDoc)
+        }
+    }
+
+    fun loadPdfFile(file: File, displayName: String = file.name, isSecondDoc: Boolean = false) {
+        viewModelScope.launch {
+            _state.update { it.copy(isExtractingText = true, aiState = AiUiState.Idle) }
+            loadLocalFileInternal(file = file, displayName = displayName, isSecondDoc = isSecondDoc)
+        }
+    }
+
+    private suspend fun loadLocalFileInternal(file: File, displayName: String, isSecondDoc: Boolean) {
+        val text = withContext(Dispatchers.IO) {
+            if (!file.exists()) return@withContext ""
+            when {
+                displayName.endsWith(".txt", true) || displayName.endsWith(".csv", true) -> {
+                    runCatching { file.readText().take(MAX_EXTRACT_CHARS) }.getOrDefault("")
                 }
+                displayName.endsWith(".pdf", true) -> extractPdfTextBounded(file)
+                else -> ""
             }
+        }
+        if (isSecondDoc) {
+            _state.update {
+                it.copy(
+                    secondDocTitle = displayName,
+                    secondSourceText = text,
+                    isExtractingText = false
+                )
+            }
+        } else {
             chatHistory.clear()
             _state.update {
                 it.copy(
-                    documentTitle = entity.name,
+                    documentTitle = displayName,
+                    selectedPdfFile = if (displayName.endsWith(".pdf", true)) file else null,
                     extractedSourceText = text,
                     isExtractingText = false,
-                    chatMessages = emptyList()
+                    chatMessages = emptyList(),
+                    extractedImages = emptyList(),
+                    imageExtractionNotice = null
                 )
             }
         }
     }
 
-    fun updateSourceText(manualText: String) {
-        _state.update { it.copy(extractedSourceText = manualText) }
-    }
+    private fun extractPdfTextBounded(file: File): String = runCatching {
+        PDDocument.load(file).use { doc ->
+            val pagesToRead = doc.numberOfPages.coerceAtMost(MAX_EXTRACT_PAGES)
+            val stripper = PDFTextStripper().apply {
+                sortByPosition = true
+                startPage = 1
+                endPage = pagesToRead
+            }
+            stripper.getText(doc).trim().take(MAX_EXTRACT_CHARS)
+        }
+    }.getOrDefault("")
 
-    fun runAction(action: AiDocumentAction) {
-        val docText = _state.value.extractedSourceText.trim()
-        if (docText.isEmpty()) {
+    fun extractImagesFromSelectedPdf(overrideFile: File? = null) {
+        val target = overrideFile ?: _state.value.selectedPdfFile
+        if (target == null || !target.exists()) {
             _state.update {
-                it.copy(aiState = AiUiState.Error("No text selected yet. Select a PDF with text or paste text above."))
+                it.copy(imageExtractionNotice = "Please pick a PDF file first to extract embedded images.")
             }
             return
         }
-        val prompt = "${action.instruction}\n\n--- SELECTED DOCUMENT CONTENT ---\n${docText.take(16_000)}"
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    selectedPdfFile = target,
+                    documentTitle = target.name,
+                    isExtractingImages = true,
+                    imageExtractionNotice = null
+                )
+            }
+            runCatching {
+                PdfImageExtractorEngine.extractImages(target, container.fileManager.tempDir)
+            }.onSuccess { images ->
+                _state.update {
+                    it.copy(
+                        isExtractingImages = false,
+                        extractedImages = images,
+                        imageExtractionNotice = if (images.isEmpty()) {
+                            "No embedded raster images found in ${target.name} (vector-only or text-only PDF)."
+                        } else {
+                            "Extracted ${images.size} image(s) offline from ${target.name}."
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isExtractingImages = false,
+                        imageExtractionNotice = err.localizedMessage ?: "Failed to extract images from PDF."
+                    )
+                }
+            }
+        }
+    }
+
+    fun runActiveTool() {
+        val current = _state.value
+        if (current.activeTool == DocumentIntelligenceTool.EXTRACT_IMAGES) {
+            extractImagesFromSelectedPdf()
+            return
+        }
+        if (!isDeviceOnline()) {
+            _state.update {
+                it.copy(
+                    aiState = AiUiState.Error(
+                        "No internet connection detected. Connect to the internet to run optional AI tools — " +
+                            "all core PDF, Scanner, Extract Images, and Student tools work 100% offline."
+                    )
+                )
+            }
+            return
+        }
+
+        val docA = current.extractedSourceText.trim()
+        val docB = current.secondSourceText.trim()
+
+        val prompt = when (current.activeTool) {
+            DocumentIntelligenceTool.SUMMARIZE_PDF -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "${current.summaryDepth.instruction}\n\n--- DOCUMENT (${current.documentTitle.ifBlank { "Selected Text" }}) ---\n${docA.take(18_000)}"
+            }
+            DocumentIntelligenceTool.IMPORTANT_POINTS -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "Extract the most important points, key takeaways, definitions, formulas, dates, names, and exam-ready facts as clean categorized bullet points.\n\n" +
+                    "--- DOCUMENT ---\n${docA.take(18_000)}"
+            }
+            DocumentIntelligenceTool.PDF_TO_MCQ -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "Generate exactly ${current.mcqCount} high-quality Multiple Choice Questions (MCQs) strictly based on the document below.\n" +
+                    "Format each question cleanly as:\n" +
+                    "Q1. [Question]\nA) ...\nB) ...\nC) ...\nD) ...\nCorrect Answer: [Letter]\nExplanation: [1-2 concise sentences]\n\n" +
+                    "--- STUDY MATERIAL ---\n${docA.take(18_000)}"
+            }
+            DocumentIntelligenceTool.PDF_TO_NOTES -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "Convert the document below into structured, easy-to-revise Study Notes with clear topic headings, sub-bullets, key terms highlighted, and a quick-revision recap at the end.\n\n" +
+                    "--- DOCUMENT ---\n${docA.take(18_000)}"
+            }
+            DocumentIntelligenceTool.PDF_TRANSLATION -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "${current.translateDirection.instruction}\n\n--- SOURCE TEXT ---\n${docA.take(16_000)}"
+            }
+            DocumentIntelligenceTool.EXTRACT_TABLES -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "Detect all tabular data, rows, schedules, marksheets, or key-value tables in the document below.\n" +
+                    "1. First display a clean readable table preview.\n" +
+                    "2. Then output the exact CSV data wrapped inside ```csv and ``` fences (valid RFC-4180 comma-separated values with a header row) so the user can export it directly as a .csv file.\n\n" +
+                    "--- DOCUMENT ---\n${docA.take(18_000)}"
+            }
+            DocumentIntelligenceTool.AI_COMPARE_DOCS -> {
+                if (docA.isEmpty() || docB.isEmpty()) {
+                    _state.update {
+                        it.copy(aiState = AiUiState.Error("Please load or paste both Document A and Document B to compare with AI."))
+                    }
+                    return
+                }
+                "Compare Document A and Document B semantically. Provide:\n" +
+                    "1. High-Level Summary of Changes\n" +
+                    "2. Added Information (in Document B)\n" +
+                    "3. Removed Information (from Document A)\n" +
+                    "4. Modified Clauses / Numbers / Meaning\n\n" +
+                    "--- DOCUMENT A (${current.documentTitle.ifBlank { "Doc A" }}) ---\n${docA.take(9_500)}\n\n" +
+                    "--- DOCUMENT B (${current.secondDocTitle.ifBlank { "Doc B" }}) ---\n${docB.take(9_500)}"
+            }
+            DocumentIntelligenceTool.EXPLAIN_TEXT -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "${current.explainLanguage.instruction}\n\n--- DIFFICULT TEXT ---\n${docA.take(12_000)}"
+            }
+            DocumentIntelligenceTool.ASK_PDF -> {
+                if (docA.isEmpty()) return emitMissingTextError()
+                "Give a brief 3-line overview of this document and suggest 3 helpful questions the user can ask about it.\n\n--- DOCUMENT ---\n${docA.take(16_000)}"
+            }
+            DocumentIntelligenceTool.EXTRACT_IMAGES -> return
+        }
+
+        streamPrompt(prompt)
+    }
+
+    private fun emitMissingTextError() {
+        _state.update {
+            it.copy(aiState = AiUiState.Error("Select a PDF/TXT document or paste text above first."))
+        }
+    }
+
+    private fun streamPrompt(prompt: String) {
         viewModelScope.launch {
             try {
                 val fullText = runWithFallback { model ->
@@ -217,8 +456,18 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
         val q = question.trim()
         val docText = _state.value.extractedSourceText.trim()
         if (q.isEmpty()) return
+        if (!isDeviceOnline()) {
+            _state.update {
+                it.copy(
+                    aiState = AiUiState.Error(
+                        "No internet connection detected. Connect to the internet to chat with your PDF."
+                    )
+                )
+            }
+            return
+        }
         if (docText.isEmpty()) {
-            _state.update { it.copy(aiState = AiUiState.Error("Select a document or paste text before asking questions.")) }
+            emitMissingTextError()
             return
         }
         viewModelScope.launch {
@@ -229,7 +478,7 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
                 )
             }
             val contextualMessage = if (chatHistory.isEmpty()) {
-                "Document context:\n${docText.take(14_000)}\n\nQuestion: $q"
+                "Document context (${_state.value.documentTitle.ifBlank { "PDF" }}):\n${docText.take(15_000)}\n\nQuestion: $q"
             } else {
                 q
             }
@@ -268,6 +517,34 @@ class AiDocumentViewModel(private val container: SfEditorContainer) : ViewModel(
                 _state.update { it.copy(aiState = AiUiState.Error(e.localizedMessage ?: "Failed to answer question.")) }
             }
         }
+    }
+
+    /**
+     * Parses CSV block from Extract Tables AI output (or falls back to converting pipe/tab rows to CSV).
+     */
+    fun extractCsvFromResult(rawOutput: String): String {
+        val fenced = Regex("```(?:csv)?\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+            .find(rawOutput)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+        if (!fenced.isNullOrBlank()) return fenced
+
+        val lines = rawOutput.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val csvLines = lines.mapNotNull { line ->
+            when {
+                line.startsWith("|") && line.endsWith("|") -> {
+                    val cells = line.trim('|').split("|").map { it.trim() }
+                    if (cells.all { it.matches(Regex("^[-: ]+$")) }) null
+                    else cells.joinToString(",") { cell ->
+                        if (cell.contains(',') || cell.contains('"')) "\"${cell.replace("\"", "\"\"")}\"" else cell
+                    }
+                }
+                line.contains(",") -> line
+                else -> null
+            }
+        }
+        return if (csvLines.isNotEmpty()) csvLines.joinToString("\n") else rawOutput
     }
 
     class Factory(private val container: SfEditorContainer) : ViewModelProvider.Factory {

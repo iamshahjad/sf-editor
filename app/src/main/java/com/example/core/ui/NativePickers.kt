@@ -9,6 +9,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 
 /**
  * Persists SAF read permission on a document URI when supported by the provider.
@@ -106,3 +107,40 @@ fun rememberMultiImagePicker(
         }
     }
 }
+
+/**
+ * Launches the native Android SAF PDF picker and imports the chosen PDF into an app-managed local File.
+ */
+@Composable
+fun rememberSinglePdfPicker(
+    fileManager: com.example.core.storage.DocumentFileManager,
+    onPicked: (java.io.File) -> Unit,
+    onError: (String) -> Unit = {}
+): () -> Unit {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.takePersistableReadPermissionSafe(uri)
+            scope.launch {
+                runCatching {
+                    fileManager.importUriToDocuments(uri, "pdf").file
+                }.onSuccess { imported ->
+                    onPicked(imported)
+                }.onFailure { err ->
+                    onError(err.localizedMessage ?: "Unable to open selected PDF.")
+                }
+            }
+        }
+    }
+    return {
+        try {
+            launcher.launch(arrayOf("application/pdf"))
+        } catch (e: Exception) {
+            onError(e.localizedMessage ?: "Unable to open PDF picker.")
+        }
+    }
+}
+

@@ -424,6 +424,7 @@ internal fun StudioOcrSheet(
                                     OcrLanguage.ENGLISH_LATIN -> "English"
                                     OcrLanguage.HINDI_DEVANAGARI -> "Hindi"
                                     OcrLanguage.MULTILINGUAL -> "EN + HI"
+                                    OcrLanguage.HANDWRITING_NOTES -> "Handwriting"
                                 }
                             )
                         },

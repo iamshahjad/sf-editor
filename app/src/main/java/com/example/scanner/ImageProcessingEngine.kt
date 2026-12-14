@@ -33,12 +33,14 @@ enum class ScanFilterType(val label: String) {
     BLACK_AND_WHITE("B&W Document"),
     HIGH_CONTRAST("High Contrast"),
     SHADOW_REMOVAL("No Shadow"),
-    BACKGROUND_CLEANUP("Clean Paper");
+    BACKGROUND_CLEANUP("Clean Paper"),
+    SMART_CLEAN("Smart Clean");
 
     companion object {
         val studioFilters: List<ScanFilterType> = listOf(
             ORIGINAL,
             COLOR_ENHANCED,
+            SMART_CLEAN,
             LIGHT_TEXT,
             GRAYSCALE,
             WHITEBOARD
@@ -75,6 +77,8 @@ enum class ExportQuality(
 
 enum class ScanMode(val label: String, val hint: String) {
     DOCUMENT("Document", "Auto-edge single or multi-page document scan"),
+    NOTES("Notes", "Handwritten class notes with ink clarity & clean white paper"),
+    CERTIFICATE("Certificate", "Color-true archival scan preserving seals & borders"),
     BATCH("Batch", "Rapidly capture multiple pages continuously"),
     ID_CARD("ID Card", "Capture front & back onto one A4 sheet"),
     RECEIPT("Receipt", "High-contrast capture tuned for thermal receipts"),
@@ -231,18 +235,31 @@ object ImageProcessingEngine {
         return left to right
     }
 
-    fun composeIdCardSheet(front: Bitmap, back: Bitmap): Bitmap {
+    fun composeIdCardSheet(front: Bitmap, back: Bitmap, cardTitle: String = "ID Card Copy"): Bitmap {
         val sheetW = 1240
         val sheetH = 1754
         val result = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(203, 213, 225)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(71, 85, 105)
+            textSize = 28f
+            textAlign = Paint.Align.CENTER
+        }
 
-        val maxCardW = (sheetW * 0.78f).roundToInt()
-        val maxCardH = (sheetH * 0.36f).roundToInt()
+        // Standard printable A4 layout with card title and front/back aligned slots
+        canvas.drawText(cardTitle, sheetW / 2f, 88f, labelPaint)
 
-        fun drawCentered(bmp: Bitmap, centerY: Float) {
+        val maxCardW = (sheetW * 0.72f).roundToInt()
+        val maxCardH = (sheetH * 0.32f).roundToInt()
+
+        fun drawCentered(bmp: Bitmap, centerY: Float, sideLabel: String) {
             val scale = min(maxCardW.toFloat() / bmp.width, maxCardH.toFloat() / bmp.height)
             val drawW = (bmp.width * scale).roundToInt()
             val drawH = (bmp.height * scale).roundToInt()
@@ -250,11 +267,13 @@ object ImageProcessingEngine {
             val left = (sheetW - drawW) / 2f
             val top = centerY - drawH / 2f
             canvas.drawBitmap(scaled, left, top, paint)
+            canvas.drawRect(left, top, left + drawW, top + drawH, borderPaint)
+            canvas.drawText(sideLabel, sheetW / 2f, top - 16f, labelPaint)
             if (scaled !== bmp) scaled.recycle()
         }
 
-        drawCentered(front, sheetH * 0.28f)
-        drawCentered(back, sheetH * 0.70f)
+        drawCentered(front, sheetH * 0.30f, "Front Side")
+        drawCentered(back, sheetH * 0.72f, "Back Side")
         return result
     }
 
@@ -329,6 +348,7 @@ object ImageProcessingEngine {
             ScanFilterType.HIGH_CONTRAST -> applyBackgroundCleanup(source, adj.brightness + 12f * intensity, adj.contrast * (1f + 0.45f * intensity))
             ScanFilterType.SHADOW_REMOVAL -> applyShadowRemoval(source, adj.brightness, adj.contrast)
             ScanFilterType.BACKGROUND_CLEANUP -> applyBackgroundCleanup(source, adj.brightness, adj.contrast)
+            ScanFilterType.SMART_CLEAN -> SmartDocumentQualityAnalyzer.applySmartDocumentClean(source)
         }
         return if (adj.sharpness > 0.05f && adj.filter != ScanFilterType.BLACK_AND_WHITE) {
             val sharpened = applyUnsharpMask(base, adj.sharpness * intensity.coerceAtMost(1.25f))

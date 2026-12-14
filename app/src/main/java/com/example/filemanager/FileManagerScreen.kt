@@ -33,23 +33,38 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,6 +75,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -86,18 +102,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.database.FolderEntity
 import com.example.core.preferences.AppSettingsState
+import com.example.core.repository.SmartDocumentCategory
 import com.example.core.storage.DocumentFileManager
 import com.example.core.ui.SfDocumentRowCard
 import com.example.core.ui.SfEmptyDocumentsCard
 import com.example.core.ui.SfStatusBanner
 import com.example.core.ui.takePersistableReadPermissionSafe
 import com.example.security.PinUnlockDialog
+import com.example.ui.theme.CrimsonRed
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.SfScreenHeadingTextStyle
 import com.example.ui.theme.sfHeadingColor
 import kotlinx.coroutines.delay
@@ -110,13 +131,17 @@ enum class DocFilterTab(val label: String) {
     ALL("All"),
     RECENT("Recent"),
     FAVORITES("Favorites"),
-    VAULT("Private Vault")
+    VAULT("Private Vault"),
+    TRASH("Trash")
 }
 
 enum class DocSortOrder(val label: String) {
     DATE_DESC("Newest First"),
+    DATE_ASC("Oldest First"),
     NAME_ASC("Name (A-Z)"),
-    SIZE_DESC("Largest First")
+    NAME_DESC("Name (Z-A)"),
+    SIZE_DESC("Largest First"),
+    SIZE_ASC("Smallest First")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,14 +160,17 @@ fun FileManagerScreen(
     val recentDocs by container.repository.recentDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val favDocs by container.repository.favoriteDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val vaultDocs by container.repository.vaultDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
+    val trashedDocs by container.repository.trashedDocuments.collectAsStateWithLifecycle(initialValue = emptyList())
     val folders by container.repository.allFolders.collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettingsState())
 
     var activeTab by remember { mutableStateOf(DocFilterTab.ALL) }
     var selectedFolderId by remember { mutableStateOf<Long?>(null) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearchField by remember { mutableStateOf(initialFocusSearch) }
     var sortOrder by remember { mutableStateOf(DocSortOrder.DATE_DESC) }
+    var advancedFilter by remember { mutableStateOf(AdvancedDocFilterState()) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     var multiSelectMode by remember { mutableStateOf(false) }
@@ -152,11 +180,21 @@ fun FileManagerScreen(
     var showVaultUnlockDialog by remember { mutableStateOf(false) }
 
     var activeActionDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var previewDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var editTagsDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
-    var moveDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
+    var moveDocTargets by remember { mutableStateOf<List<DocumentEntity>>(emptyList()) }
     var deleteConfirmDocs by remember { mutableStateOf<List<DocumentEntity>>(emptyList()) }
+    var permanentDeleteMode by remember { mutableStateOf(false) }
     var exportPendingDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var manageFolderTarget by remember { mutableStateOf<FolderEntity?>(null) }
+
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showDuplicatesSheet by remember { mutableStateOf(false) }
+    var showActivitySheet by remember { mutableStateOf(false) }
+    var activityFilterDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
@@ -206,19 +244,65 @@ fun FileManagerScreen(
         DocFilterTab.RECENT -> recentDocs
         DocFilterTab.FAVORITES -> favDocs
         DocFilterTab.VAULT -> if (vaultUnlocked) vaultDocs else emptyList()
+        DocFilterTab.TRASH -> trashedDocs
     }
 
-    val filteredDocs = remember(rawList, selectedFolderId, searchQuery, sortOrder, activeTab) {
+    val folderMap = remember(folders) { folders.associateBy { it.id } }
+    val folderBreadcrumb = remember(selectedFolderId, folderMap) {
+        val trail = mutableListOf<FolderEntity>()
+        var cursorId = selectedFolderId
+        val visited = mutableSetOf<Long>()
+        while (cursorId != null && cursorId !in visited) {
+            visited.add(cursorId)
+            val node = folderMap[cursorId] ?: break
+            trail.add(node)
+            cursorId = node.parentFolderId
+        }
+        trail.reversed()
+    }
+    val visibleSubfolders = remember(folders, selectedFolderId) {
+        folders.filter { it.parentFolderId == selectedFolderId }
+    }
+
+    fun buildFolderFullPath(folder: FolderEntity): String {
+        val parts = mutableListOf<String>()
+        var curr: FolderEntity? = folder
+        val seen = mutableSetOf<Long>()
+        while (curr != null && curr.id !in seen) {
+            seen.add(curr.id)
+            parts.add(curr.name)
+            curr = curr.parentFolderId?.let { folderMap[it] }
+        }
+        return parts.reversed().joinToString(" / ")
+    }
+
+    val filteredDocs = remember(
+        rawList, selectedFolderId, selectedCategory, searchQuery, sortOrder, activeTab, advancedFilter
+    ) {
         val byFolder = if (activeTab == DocFilterTab.ALL && selectedFolderId != null) {
             rawList.filter { it.folderId == selectedFolderId }
         } else rawList
-        val bySearch = if (searchQuery.isBlank()) byFolder else {
-            byFolder.filter { it.name.contains(searchQuery, ignoreCase = true) }
+        val byCategory = if (activeTab == DocFilterTab.ALL && selectedCategory != null) {
+            byFolder.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+        } else byFolder
+        val byAdvanced = if (advancedFilter.activeCount > 0) {
+            val now = System.currentTimeMillis()
+            byCategory.filter { advancedFilter.matches(it, now) }
+        } else byCategory
+        val bySearch = if (searchQuery.isBlank()) byAdvanced else {
+            byAdvanced.filter { doc ->
+                doc.name.contains(searchQuery, ignoreCase = true) ||
+                    doc.category.contains(searchQuery, ignoreCase = true) ||
+                    doc.tagsCsv.contains(searchQuery, ignoreCase = true)
+            }
         }
         when (sortOrder) {
             DocSortOrder.DATE_DESC -> bySearch.sortedByDescending { it.updatedAt }
+            DocSortOrder.DATE_ASC -> bySearch.sortedBy { it.updatedAt }
             DocSortOrder.NAME_ASC -> bySearch.sortedBy { it.name.lowercase() }
+            DocSortOrder.NAME_DESC -> bySearch.sortedByDescending { it.name.lowercase() }
             DocSortOrder.SIZE_DESC -> bySearch.sortedByDescending { it.fileSizeBytes }
+            DocSortOrder.SIZE_ASC -> bySearch.sortedBy { it.fileSizeBytes }
         }
     }
 
@@ -388,6 +472,18 @@ fun FileManagerScreen(
                                 contentDescription = if (allVisibleSelected) "Deselect all" else "Select all"
                             )
                         }
+                        if (activeTab != DocFilterTab.TRASH && activeTab != DocFilterTab.VAULT) {
+                            IconButton(
+                                onClick = {
+                                    val targets = filteredDocs.filter { it.id in selectedIds }
+                                    if (targets.isNotEmpty()) moveDocTargets = targets
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                                modifier = Modifier.testTag("fm_move_selected_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move selected to folder")
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 val targets = filteredDocs.filter { it.id in selectedIds }
@@ -401,7 +497,10 @@ fun FileManagerScreen(
                         IconButton(
                             onClick = {
                                 val targets = filteredDocs.filter { it.id in selectedIds }
-                                if (targets.isNotEmpty()) deleteConfirmDocs = targets
+                                if (targets.isNotEmpty()) {
+                                    permanentDeleteMode = activeTab == DocFilterTab.TRASH
+                                    deleteConfirmDocs = targets
+                                }
                             },
                             enabled = selectedIds.isNotEmpty(),
                             modifier = Modifier.testTag("fm_delete_selected_btn")
@@ -485,8 +584,15 @@ fun FileManagerScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search local documents…") },
+                    placeholder = { Text("Search name, category, or #tag…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -494,9 +600,13 @@ fun FileManagerScreen(
                 )
             }
 
-            // Filter Tabs
+            // Primary Tabs (All, Recent, Favorites, Private Vault, Trash)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(DocFilterTab.entries) { tab ->
+                    val badgeLabel = when (tab) {
+                        DocFilterTab.TRASH -> if (trashedDocs.isNotEmpty()) "${tab.label} (${trashedDocs.size})" else tab.label
+                        else -> tab.label
+                    }
                     FilterChip(
                         selected = activeTab == tab,
                         onClick = {
@@ -512,32 +622,202 @@ fun FileManagerScreen(
                                 activeTab = tab
                             }
                         },
-                        label = { Text(tab.label) },
-                        leadingIcon = if (tab == DocFilterTab.VAULT) {
-                            { Icon(if (vaultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
+                        label = { Text(badgeLabel) },
+                        leadingIcon = when (tab) {
+                            DocFilterTab.VAULT -> {
+                                { Icon(if (vaultUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            }
+                            DocFilterTab.TRASH -> {
+                                { Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            }
+                            else -> null
+                        },
                         modifier = Modifier.testTag("fm_tab_${tab.name.lowercase()}")
                     )
                 }
             }
 
-            // Folders Strip (in All tab)
-            if (activeTab == DocFilterTab.ALL && folders.isNotEmpty()) {
+            // Smart Library Action Strip (Advanced Filters, Duplicate Finder, Auto-Categorize, Activity History)
+            if (activeTab != DocFilterTab.VAULT) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
-                            selected = selectedFolderId == null,
-                            onClick = { selectedFolderId = null },
-                            label = { Text("All Folders") }
+                            selected = advancedFilter.activeCount > 0,
+                            onClick = { showFilterSheet = true },
+                            leadingIcon = { Icon(Icons.Filled.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                Text(
+                                    if (advancedFilter.activeCount > 0) "Filters (${advancedFilter.activeCount})" else "Filters"
+                                )
+                            },
+                            modifier = Modifier.testTag("fm_advanced_filter_chip")
                         )
                     }
-                    items(folders, key = { it.id }) { folder ->
-                        FilterChip(
-                            selected = selectedFolderId == folder.id,
-                            onClick = { selectedFolderId = if (selectedFolderId == folder.id) null else folder.id },
-                            leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(folder.name) }
+                    item {
+                        AssistChip(
+                            onClick = { showDuplicatesSheet = true },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Duplicates") },
+                            modifier = Modifier.testTag("fm_duplicates_chip")
                         )
+                    }
+                    item {
+                        AssistChip(
+                            onClick = {
+                                scope.launch {
+                                    val updated = container.repository.smartAutoCategorizeAll()
+                                    statusBanner = if (updated > 0) {
+                                        "Auto-categorized $updated document(s) into smart folders & tags."
+                                    } else {
+                                        "All documents are already smartly categorized."
+                                    }
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Auto-Categorize") },
+                            modifier = Modifier.testTag("fm_autocat_chip")
+                        )
+                    }
+                    item {
+                        AssistChip(
+                            onClick = {
+                                activityFilterDoc = null
+                                showActivitySheet = true
+                            },
+                            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Activity") },
+                            modifier = Modifier.testTag("fm_activity_chip")
+                        )
+                    }
+                }
+            }
+
+            // Nested Folders & Subfolders Breadcrumb + Strip (in All tab)
+            if (activeTab == DocFilterTab.ALL && (folders.isNotEmpty() || selectedFolderId != null)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (folderBreadcrumb.isNotEmpty()) {
+                        LazyRow(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            item {
+                                TextButton(
+                                    onClick = { selectedFolderId = null },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("All Folders", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            items(folderBreadcrumb, key = { it.id }) { crumb ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.ChevronRight,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = { selectedFolderId = crumb.id },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            crumb.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (crumb.id == selectedFolderId) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            }
+                            item {
+                                TextButton(
+                                    onClick = {
+                                        manageFolderTarget = folderBreadcrumb.lastOrNull()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Manage", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    if (visibleSubfolders.isNotEmpty() || selectedFolderId == null) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (selectedFolderId == null) {
+                                item {
+                                    FilterChip(
+                                        selected = selectedFolderId == null,
+                                        onClick = { selectedFolderId = null },
+                                        label = { Text("All Folders") }
+                                    )
+                                }
+                            }
+                            items(visibleSubfolders, key = { it.id }) { folder ->
+                                FilterChip(
+                                    selected = selectedFolderId == folder.id,
+                                    onClick = { selectedFolderId = folder.id },
+                                    leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(folder.name) }
+                                )
+                            }
+                            item {
+                                AssistChip(
+                                    onClick = { showCreateFolderDialog = true },
+                                    leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(if (selectedFolderId != null) "+ Subfolder" else "+ Folder") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Smart Categories Filter Strip (in All tab)
+            if (activeTab == DocFilterTab.ALL) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = { selectedCategory = null },
+                            label = { Text("All Categories") }
+                        )
+                    }
+                    items(SmartDocumentCategory.allLabels) { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                            leadingIcon = { Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+            }
+
+            // Trash Recovery Banner (in Trash tab)
+            if (activeTab == DocFilterTab.TRASH && trashedDocs.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "${trashedDocs.size} deleted item(s) — tap any file to Recover or Delete",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { showEmptyTrashConfirm = true },
+                            modifier = Modifier.testTag("fm_empty_trash_btn")
+                        ) {
+                            Text("Empty Trash", color = CrimsonRed, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -545,11 +825,15 @@ fun FileManagerScreen(
             // Documents List or Grid
             if (filteredDocs.isEmpty()) {
                 SfEmptyDocumentsCard(
-                    title = if (activeTab == DocFilterTab.VAULT) "Encrypted Private Vault is empty" else "No documents here",
-                    subtitle = if (activeTab == DocFilterTab.VAULT) {
-                        "Files moved to the Private Vault are encrypted on-device with Android Keystore AES-256-GCM."
-                    } else {
-                        "Tap + to import a PDF via Storage Access Framework or scan a paper document offline."
+                    title = when (activeTab) {
+                        DocFilterTab.VAULT -> "Encrypted Private Vault is empty"
+                        DocFilterTab.TRASH -> "Recently Deleted (Trash) is empty"
+                        else -> "No documents match"
+                    },
+                    subtitle = when (activeTab) {
+                        DocFilterTab.VAULT -> "Files moved to the Private Vault are encrypted on-device with Android Keystore AES-256-GCM."
+                        DocFilterTab.TRASH -> "Deleted documents stay here for 1-tap recovery until you permanently remove them."
+                        else -> "Tap + to import a PDF via Storage Access Framework, clear filters, or scan a paper document offline."
                     },
                     primaryActionLabel = "Scan Document",
                     onPrimaryAction = onOpenScanner,
@@ -626,8 +910,10 @@ fun FileManagerScreen(
                                     if (System.currentTimeMillis() - lastLongPressEndedAtMs < 250L) return@clickable
                                     if (multiSelectMode) {
                                         selectedIds = if (isSelected) selectedIds - doc.id else selectedIds + doc.id
+                                    } else if (doc.isTrashed) {
+                                        activeActionDoc = doc
                                     } else {
-                                        openDocHandler(doc, onOpenReader) { activeActionDoc = doc }
+                                        openDocHandler(doc, onOpenReader) { previewDoc = doc }
                                     }
                                 }
                         ) {
@@ -716,8 +1002,10 @@ fun FileManagerScreen(
                                 if (System.currentTimeMillis() - lastLongPressEndedAtMs < 250L) return@SfDocumentRowCard
                                 if (multiSelectMode) {
                                     selectedIds = if (isSelected) selectedIds - doc.id else selectedIds + doc.id
+                                } else if (doc.isTrashed) {
+                                    activeActionDoc = doc
                                 } else {
-                                    openDocHandler(doc, onOpenReader) { activeActionDoc = doc }
+                                    openDocHandler(doc, onOpenReader) { previewDoc = doc }
                                 }
                             },
                             onToggleFavorite = { scope.launch { container.repository.toggleFavorite(doc) } },
@@ -729,71 +1017,105 @@ fun FileManagerScreen(
         }
     }
 
-    // Document Options Action Dialog
+    // Document Options Action Dialog (handles both active docs & Trashed recovery docs)
     activeActionDoc?.let { doc ->
         val isPdf = doc.mimeType.contains("pdf", true) || doc.name.endsWith(".pdf", true)
         AlertDialog(
             onDismissRequest = { activeActionDoc = null },
-            title = { Text(doc.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            title = {
+                Column {
+                    Text(doc.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${doc.category.ifBlank { "General" }} • ${DocumentFileManager.formatFileSize(doc.fileSizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isPdf) {
-                        DocActionRow("Open in PDF Reader") { activeActionDoc = null; onOpenReader(doc.id) }
-                        if (!doc.isEncryptedVault) {
-                            DocActionRow("Edit & Sign PDF") { activeActionDoc = null; onOpenEditor(doc.id) }
-                            DocActionRow("Analyze with Optional AI") { activeActionDoc = null; onOpenAi(doc.id) }
-                        }
-                    }
-                    DocActionRow("Rename") { activeActionDoc = null; renameDocTarget = doc }
-                    if (!doc.isEncryptedVault) {
-                        DocActionRow("Copy Document") {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (doc.isTrashed) {
+                        DocActionRow("Recover Document (Restore)") {
                             activeActionDoc = null
                             scope.launch {
-                                val copy = container.repository.copyDocument(doc)
-                                statusBanner = "Created copy ${copy.name}"
+                                container.repository.restoreFromTrash(doc)
+                                statusBanner = "Recovered \"${doc.name}\" back to Documents"
                             }
                         }
-                        DocActionRow("Move to Folder") { activeActionDoc = null; moveDocTarget = doc }
-                        DocActionRow("Encrypt & Move to Private Vault") {
+                        DocActionRow("Delete Permanently", isDestructive = true) {
                             activeActionDoc = null
-                            scope.launch {
-                                try {
-                                    container.repository.moveDocumentToEncryptedVault(doc)
-                                    statusBanner = "${doc.name} encrypted with AES-256-GCM into Private Vault"
-                                } catch (e: Exception) {
-                                    errorBanner = e.localizedMessage
-                                }
-                            }
+                            permanentDeleteMode = true
+                            deleteConfirmDocs = listOf(doc)
                         }
                     } else {
-                        DocActionRow("Decrypt & Restore from Vault") {
+                        DocActionRow("Quick Preview & Details") { activeActionDoc = null; previewDoc = doc }
+                        if (isPdf) {
+                            DocActionRow("Open in PDF Reader") { activeActionDoc = null; onOpenReader(doc.id) }
+                            if (!doc.isEncryptedVault) {
+                                DocActionRow("Edit & Sign PDF") { activeActionDoc = null; onOpenEditor(doc.id) }
+                                DocActionRow("Analyze with Optional AI") { activeActionDoc = null; onOpenAi(doc.id) }
+                            }
+                        }
+                        DocActionRow("Category & Tags (${doc.category.ifBlank { "General" }})") {
                             activeActionDoc = null
-                            scope.launch {
-                                try {
-                                    container.repository.restoreDocumentFromVault(doc)
-                                    statusBanner = "Restored ${doc.name} to standard Documents"
-                                } catch (e: Exception) {
-                                    errorBanner = e.localizedMessage
+                            editTagsDoc = doc
+                        }
+                        DocActionRow("Document Activity History") {
+                            activeActionDoc = null
+                            activityFilterDoc = doc
+                            showActivitySheet = true
+                        }
+                        DocActionRow("Rename") { activeActionDoc = null; renameDocTarget = doc }
+                        if (!doc.isEncryptedVault) {
+                            DocActionRow("Copy Document") {
+                                activeActionDoc = null
+                                scope.launch {
+                                    val copy = container.repository.copyDocument(doc)
+                                    statusBanner = "Created copy ${copy.name}"
+                                }
+                            }
+                            DocActionRow("Move to Folder") { activeActionDoc = null; moveDocTargets = listOf(doc) }
+                            DocActionRow("Encrypt & Move to Private Vault") {
+                                activeActionDoc = null
+                                scope.launch {
+                                    try {
+                                        container.repository.moveDocumentToEncryptedVault(doc)
+                                        statusBanner = "${doc.name} encrypted with AES-256-GCM into Private Vault"
+                                    } catch (e: Exception) {
+                                        errorBanner = e.localizedMessage
+                                    }
+                                }
+                            }
+                        } else {
+                            DocActionRow("Decrypt & Restore from Vault") {
+                                activeActionDoc = null
+                                scope.launch {
+                                    try {
+                                        container.repository.restoreDocumentFromVault(doc)
+                                        statusBanner = "Restored ${doc.name} to standard Documents"
+                                    } catch (e: Exception) {
+                                        errorBanner = e.localizedMessage
+                                    }
                                 }
                             }
                         }
-                    }
-                    DocActionRow("Share File") {
-                        activeActionDoc = null
-                        scope.launch {
-                            val file = if (doc.isEncryptedVault) container.repository.decryptVaultDocumentToTemp(doc) else File(doc.filePath)
-                            val intent = container.fileManager.createShareIntent(file, doc.mimeType)
-                            context.startActivity(Intent.createChooser(intent, "Share ${doc.name}"))
+                        DocActionRow("Share File") {
+                            activeActionDoc = null
+                            shareSelectedDocuments(listOf(doc))
                         }
-                    }
-                    DocActionRow("Export via Storage Access Framework") {
-                        activeActionDoc = null
-                        exportPendingDoc = doc
-                        exportDocLauncher.launch(doc.name)
-                    }
-                    DocActionRow("Delete Permanently", isDestructive = true) {
-                        activeActionDoc = null
-                        deleteConfirmDocs = listOf(doc)
+                        DocActionRow("Export via Storage Access Framework") {
+                            activeActionDoc = null
+                            exportPendingDoc = doc
+                            exportDocLauncher.launch(doc.name)
+                        }
+                        DocActionRow("Move to Trash", isDestructive = true) {
+                            activeActionDoc = null
+                            permanentDeleteMode = false
+                            deleteConfirmDocs = listOf(doc)
+                        }
                     }
                 }
             },
@@ -803,12 +1125,13 @@ fun FileManagerScreen(
         )
     }
 
-    // Create Folder Dialog
+    // Create Folder / Subfolder Dialog
     if (showCreateFolderDialog) {
         var folderName by remember { mutableStateOf("") }
+        val parentName = selectedFolderId?.let { folderMap[it]?.name }
         AlertDialog(
             onDismissRequest = { showCreateFolderDialog = false },
-            title = { Text("Create Local Folder") },
+            title = { Text(if (parentName != null) "Create Subfolder in \"$parentName\"" else "Create Local Folder") },
             text = {
                 OutlinedTextField(
                     value = folderName,
@@ -823,8 +1146,12 @@ fun FileManagerScreen(
                     enabled = folderName.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            container.repository.createFolder(folderName)
-                            statusBanner = "Created folder \"$folderName\""
+                            container.repository.createFolder(folderName, selectedFolderId)
+                            statusBanner = if (parentName != null) {
+                                "Created subfolder \"$folderName\" inside $parentName"
+                            } else {
+                                "Created folder \"$folderName\""
+                            }
                             showCreateFolderDialog = false
                         }
                     },
@@ -832,6 +1159,55 @@ fun FileManagerScreen(
                 ) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showCreateFolderDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Manage Current Folder (Rename or Safe Delete)
+    manageFolderTarget?.let { folder ->
+        var editedName by remember(folder.id) { mutableStateOf(folder.name) }
+        AlertDialog(
+            onDismissRequest = { manageFolderTarget = null },
+            title = { Text("Manage Folder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        label = { Text("Folder Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val parent = folder.parentFolderId
+                                container.repository.deleteFolder(folder.id)
+                                if (selectedFolderId == folder.id) selectedFolderId = parent
+                                statusBanner = "Deleted folder \"${folder.name}\" (documents kept safely)"
+                                manageFolderTarget = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = CrimsonRed, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete Folder (Keep Files)", color = CrimsonRed)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = editedName.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            container.repository.renameFolder(folder.id, editedName)
+                            statusBanner = "Renamed folder to \"$editedName\""
+                            manageFolderTarget = null
+                        }
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { manageFolderTarget = null }) { Text("Cancel") } }
         )
     }
 
@@ -866,52 +1242,175 @@ fun FileManagerScreen(
         )
     }
 
-    // Move to Folder Dialog
-    moveDocTarget?.let { doc ->
+    // Move Single or Batch Documents to Any Folder / Subfolder
+    if (moveDocTargets.isNotEmpty()) {
+        val targets = moveDocTargets
+        val titleText = if (targets.size == 1) "Move \"${targets.first().name}\"" else "Move ${targets.size} Documents"
         AlertDialog(
-            onDismissRequest = { moveDocTarget = null },
-            title = { Text("Move \"${doc.name}\"") },
+            onDismissRequest = { moveDocTargets = emptyList() },
+            title = { Text(titleText, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     DocActionRow("Root (No Folder)") {
-                        scope.launch { container.repository.moveDocumentToFolder(doc.id, null) }
-                        moveDocTarget = null
-                        statusBanner = "Moved to Root"
+                        scope.launch {
+                            targets.forEach { container.repository.moveDocumentToFolder(it.id, null) }
+                        }
+                        moveDocTargets = emptyList()
+                        multiSelectMode = false
+                        selectedIds = emptySet()
+                        statusBanner = "Moved ${targets.size} item(s) to Root"
                     }
                     folders.forEach { folder ->
-                        DocActionRow("Folder: ${folder.name}") {
-                            scope.launch { container.repository.moveDocumentToFolder(doc.id, folder.id) }
-                            moveDocTarget = null
-                            statusBanner = "Moved to ${folder.name}"
+                        val fullPath = buildFolderFullPath(folder)
+                        DocActionRow("Folder: $fullPath") {
+                            scope.launch {
+                                targets.forEach { container.repository.moveDocumentToFolder(it.id, folder.id) }
+                            }
+                            moveDocTargets = emptyList()
+                            multiSelectMode = false
+                            selectedIds = emptySet()
+                            statusBanner = "Moved ${targets.size} item(s) to $fullPath"
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { moveDocTarget = null }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { moveDocTargets = emptyList() }) { Text("Close") } }
         )
     }
 
-    // Delete Confirmation Dialog
+    // Delete / Move to Trash Confirmation Dialog
     if (deleteConfirmDocs.isNotEmpty()) {
+        val targets = deleteConfirmDocs
         AlertDialog(
             onDismissRequest = { deleteConfirmDocs = emptyList() },
-            title = { Text("Delete ${deleteConfirmDocs.size} File(s)?") },
-            text = { Text("This permanently removes the selected local file(s) from SF PDF Tools storage.") },
+            title = {
+                Text(
+                    if (permanentDeleteMode) "Delete ${targets.size} File(s) Permanently?"
+                    else "Move ${targets.size} File(s) to Trash?"
+                )
+            },
+            text = {
+                Text(
+                    if (permanentDeleteMode) {
+                        "This permanently removes the selected file(s) from SF PDF Tools storage and cannot be undone."
+                    } else {
+                        "Files moved to Trash can be recovered anytime with 1 tap from the Trash tab."
+                    }
+                )
+            },
             confirmButton = {
                 Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (permanentDeleteMode) CrimsonRed else MaterialTheme.colorScheme.primary
+                    ),
                     onClick = {
-                        val targets = deleteConfirmDocs
                         deleteConfirmDocs = emptyList()
                         multiSelectMode = false
                         selectedIds = emptySet()
                         scope.launch {
-                            targets.forEach { container.repository.deleteDocument(it) }
-                            statusBanner = "Deleted ${targets.size} file(s)"
+                            if (permanentDeleteMode) {
+                                targets.forEach { container.repository.permanentlyDeleteDocument(it) }
+                                statusBanner = "Permanently deleted ${targets.size} file(s)"
+                            } else {
+                                targets.forEach { container.repository.moveToTrash(it) }
+                                statusBanner = "Moved ${targets.size} file(s) to Trash (recoverable)"
+                            }
                         }
                     }
-                ) { Text("Delete") }
+                ) { Text(if (permanentDeleteMode) "Delete Permanently" else "Move to Trash") }
             },
             dismissButton = { TextButton(onClick = { deleteConfirmDocs = emptyList() }) { Text("Cancel") } }
+        )
+    }
+
+    // Empty Trash Confirmation Dialog
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("Empty Trash (${trashedDocs.size} Items)?") },
+            text = { Text("All files in Recently Deleted will be permanently erased from device storage.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonRed),
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        scope.launch {
+                            val count = container.repository.emptyTrash()
+                            statusBanner = "Emptied Trash ($count file(s) removed)"
+                        }
+                    }
+                ) { Text("Empty Trash") }
+            },
+            dismissButton = { TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Quick Document Preview Bottom Sheet
+    previewDoc?.let { doc ->
+        DocumentPreviewSheet(
+            doc = doc,
+            container = container,
+            onDismiss = { previewDoc = null },
+            onOpenReader = onOpenReader,
+            onOpenEditor = onOpenEditor,
+            onShare = { shareSelectedDocuments(listOf(it)) },
+            onEditCategoryTags = { editTagsDoc = it },
+            onViewHistory = {
+                activityFilterDoc = it
+                showActivitySheet = true
+            }
+        )
+    }
+
+    // Category & Tags Editor Dialog
+    editTagsDoc?.let { doc ->
+        CategoryAndTagsDialog(
+            doc = doc,
+            onDismiss = { editTagsDoc = null },
+            onSave = { category, tags ->
+                editTagsDoc = null
+                scope.launch {
+                    container.repository.updateCategoryAndTags(doc, category, tags)
+                    statusBanner = "Updated category to $category"
+                }
+            }
+        )
+    }
+
+    // Smart Duplicate Finder Sheet
+    if (showDuplicatesSheet) {
+        SmartDuplicateFinderSheet(
+            container = container,
+            onDismiss = { showDuplicatesSheet = false },
+            onCleanedMessage = { msg -> statusBanner = msg }
+        )
+    }
+
+    // Document Activity History Sheet
+    if (showActivitySheet) {
+        DocumentActivityHistorySheet(
+            container = container,
+            filterDoc = activityFilterDoc,
+            onDismiss = {
+                showActivitySheet = false
+                activityFilterDoc = null
+            }
+        )
+    }
+
+    // Advanced Filter & Sort Sheet
+    if (showFilterSheet) {
+        AdvancedDocFilterSheet(
+            currentFilter = advancedFilter,
+            currentSort = sortOrder,
+            onApply = { newFilter, newSort ->
+                advancedFilter = newFilter
+                sortOrder = newSort
+            },
+            onDismiss = { showFilterSheet = false }
         )
     }
 

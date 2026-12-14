@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.SfEditorContainer
 import com.example.core.database.DocumentEntity
+import com.example.core.repository.SmartDocumentCategorizer
 import com.example.core.storage.ExportOutputFormat
 import com.example.core.storage.ExportSource
 import com.example.core.storage.ExportSourceKind
@@ -59,7 +60,12 @@ data class ScannerUiState(
     val errorMessage: String? = null,
     val lastSavedDocument: DocumentEntity? = null,
     val lastExportSource: ExportSource? = null,
-    val previewRevision: Int = 0
+    val previewRevision: Int = 0,
+    val idCardPreset: IdCardPreset = IdCardPreset.AADHAAR,
+    val qualityReport: DocumentQualityReport? = null,
+    val isAnalyzingQuality: Boolean = false,
+    val qualityTargetKb: Int? = null,
+    val isAutoNaming: Boolean = false
 )
 
 private fun defaultScanTitle(): String {
@@ -79,14 +85,113 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
     fun setMode(mode: ScanMode) {
         val defaultFilter = when (mode) {
             ScanMode.RECEIPT -> ScanFilterType.LIGHT_TEXT
+            ScanMode.NOTES -> ScanFilterType.SMART_CLEAN
+            ScanMode.CERTIFICATE -> ScanFilterType.COLOR_ENHANCED
             else -> ScanFilterType.COLOR_ENHANCED
         }
+        val defaultContrast = when (mode) {
+            ScanMode.NOTES -> 1.18f
+            ScanMode.CERTIFICATE -> 1.05f
+            else -> 1.0f
+        }
         _uiState.update { state ->
-            state.copy(mode = mode, statusMessage = "${mode.label} mode selected")
+            val updatedTitle = when (mode) {
+                ScanMode.ID_CARD -> SmartDocumentCategorizer.suggestAutoDocumentName("", state.idCardPreset.filePrefix, state.idCardPreset.filePrefix)
+                ScanMode.NOTES -> SmartDocumentCategorizer.suggestAutoDocumentName("", "Class_Notes", "Class_Notes")
+                ScanMode.CERTIFICATE -> SmartDocumentCategorizer.suggestAutoDocumentName("", "Certificate", "Certificate")
+                else -> state.documentTitle
+            }
+            state.copy(mode = mode, documentTitle = updatedTitle, statusMessage = "${mode.label} mode selected — ${mode.hint}")
         }
         val currentIdx = _uiState.value.selectedPageIndex
         if (_uiState.value.pages.indices.contains(currentIdx)) {
-            updateCurrentAdjustments { it.copy(filter = defaultFilter) }
+            updateCurrentAdjustments { it.copy(filter = defaultFilter, contrast = defaultContrast) }
+        }
+    }
+
+    fun setIdCardPreset(preset: IdCardPreset) {
+        val suggested = SmartDocumentCategorizer.suggestAutoDocumentName("", preset.filePrefix, preset.filePrefix)
+        _uiState.update {
+            it.copy(
+                idCardPreset = preset,
+                documentTitle = suggested,
+                statusMessage = "${preset.label} selected — front & back align onto 1 printable A4 page"
+            )
+        }
+    }
+
+    fun runQualityCheck(targetMaxKb: Int? = _uiState.value.qualityTargetKb) {
+        val state = _uiState.value
+        val page = state.pages.getOrNull(state.selectedPageIndex) ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingQuality = true, qualityTargetKb = targetMaxKb) }
+            try {
+                val bmp = container.fileManager.decodeSampledBitmapFromFile(File(page.processedFilePath), 1600)
+                    ?: throw IllegalStateException("Could not load page for quality analysis.")
+                val report = try {
+                    SmartDocumentQualityAnalyzer.analyzeBitmap(bmp, targetMaxKb)
+                } finally {
+                    bmp.recycle()
+                }
+                _uiState.update {
+                    it.copy(isAnalyzingQuality = false, qualityReport = report)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isAnalyzingQuality = false, errorMessage = e.localizedMessage ?: "Quality check failed.")
+                }
+            }
+        }
+    }
+
+    fun runSmartCleanCurrentPage(refreshQualityAfter: Boolean = false) {
+        selectFilter(ScanFilterType.SMART_CLEAN)
+        _uiState.update { it.copy(statusMessage = "Smart Cleaner removed shadows & stains") }
+        if (refreshQualityAfter) {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(450L)
+                runQualityCheck(_uiState.value.qualityTargetKb)
+            }
+        }
+    }
+
+    fun runAutoDocumentNaming() {
+        val state = _uiState.value
+        val page = state.pages.getOrNull(state.selectedPageIndex) ?: state.pages.firstOrNull() ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAutoNaming = true, errorMessage = null) }
+            try {
+                val explicitType = when (state.mode) {
+                    ScanMode.ID_CARD -> state.idCardPreset.filePrefix
+                    ScanMode.NOTES -> "Class_Notes"
+                    ScanMode.CERTIFICATE -> "Certificate"
+                    else -> null
+                }
+                val bmp = container.fileManager.decodeSampledBitmapFromFile(File(page.processedFilePath), 1400)
+                val ocrText = if (bmp != null) {
+                    try {
+                        OcrEngine.recognizeBitmap(bmp, OcrLanguage.ENGLISH_LATIN).fullText
+                    } finally {
+                        bmp.recycle()
+                    }
+                } else ""
+                val suggested = SmartDocumentCategorizer.suggestAutoDocumentName(
+                    ocrText = ocrText,
+                    fallbackPrefix = "SF_Scan",
+                    explicitDocType = explicitType
+                )
+                _uiState.update {
+                    it.copy(
+                        isAutoNaming = false,
+                        documentTitle = suggested,
+                        statusMessage = "Auto-named: $suggested"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isAutoNaming = false, errorMessage = e.localizedMessage ?: "Auto-naming failed.")
+                }
+            }
         }
     }
 
@@ -274,7 +379,12 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
 
     private suspend fun ingestCapturedBitmap(bitmap: Bitmap, openCropForSingle: Boolean) {
         val mode = _uiState.value.mode
-        val defaultFilter = if (mode == ScanMode.RECEIPT) ScanFilterType.LIGHT_TEXT else ScanFilterType.COLOR_ENHANCED
+        val defaultFilter = when (mode) {
+            ScanMode.RECEIPT -> ScanFilterType.LIGHT_TEXT
+            ScanMode.NOTES -> ScanFilterType.SMART_CLEAN
+            ScanMode.CERTIFICATE -> ScanFilterType.COLOR_ENHANCED
+            else -> ScanFilterType.COLOR_ENHANCED
+        }
 
         if (mode == ScanMode.BOOK && _uiState.value.retakeTargetIndex == null) {
             val (leftBmp, rightBmp) = withContext(Dispatchers.Default) {
@@ -655,7 +765,8 @@ class ScannerViewModel(private val container: SfEditorContainer) : ViewModel() {
                 container.fileManager.decodeSampledBitmapFromFile(File(it.processedFilePath), 2000)
             }
             if (mode == ScanMode.ID_CARD && loaded.size >= 2) {
-                val combined = ImageProcessingEngine.composeIdCardSheet(loaded[0], loaded[1])
+                val cardTitle = _uiState.value.idCardPreset.label
+                val combined = ImageProcessingEngine.composeIdCardSheet(loaded[0], loaded[1], cardTitle)
                 loaded.forEach { it.recycle() }
                 listOf(combined)
             } else {

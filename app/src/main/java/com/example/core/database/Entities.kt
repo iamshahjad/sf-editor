@@ -17,14 +17,26 @@ data class DocumentEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val lastOpenedAt: Long = 0L,
-    val lastPageRead: Int = 0
-)
+    val lastPageRead: Int = 0,
+    val category: String = "General",
+    val tagsCsv: String = "",
+    val sha256Hash: String = "",
+    val isTrashed: Boolean = false,
+    val deletedAt: Long = 0L
+) {
+    fun parsedTags(): List<String> = tagsCsv
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+}
 
 @Entity(tableName = "folders")
 data class FolderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val parentFolderId: Long? = null
 )
 
 @Entity(tableName = "bookmarks")
@@ -51,4 +63,14 @@ data class OcrHistoryEntity(
     val language: String,
     val extractedText: String,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "document_activity")
+data class DocumentActivityEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val documentId: Long,
+    val documentName: String,
+    val action: String,
+    val details: String = "",
+    val timestamp: Long = System.currentTimeMillis()
 )
