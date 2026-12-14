@@ -19,14 +19,22 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Generate Release Keystore
+      - name: Restore Permanent Release Keystore
         run: |
-          rm -f release.jks my-upload-key.jks
-          keytool -genkeypair -v -keystore release.jks -alias sfpdfkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass 123456 -keypass 123456 \
-            -dname "CN=Shahjad Ansari, OU=Dev, O=SF PDF Tools, L=Patna, S=Bihar, C=IN"
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release.jks
           cp release.jks my-upload-key.jks
+
+      - name: Auto-Increment Android Version
+        run: |
+          NEW_CODE=$((10 + ${{ github.run_number }}))
+          for f in app/build.gradle app/build.gradle.kts; do
+            if [ -f "$f" ]; then
+              sed -i -E "s/(versionCode[[:space:]]*=*[[:space:]]*)[0-9]+/\1$NEW_CODE/" "$f"
+              sed -i -E 's/(versionName[[:space:]]*=*[[:space:]]*)"[^"]*"/\1"1.2"/' "$f"
+              echo "Updated $f:"
+              grep -E "versionCode|versionName" "$f"
+            fi
+          done
 
       - name: Build Signed Release APK
         run: |
