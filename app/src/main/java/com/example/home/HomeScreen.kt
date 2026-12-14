@@ -92,11 +92,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -138,7 +141,9 @@ import com.example.ui.theme.HeroCardBorder
 import com.example.ui.theme.HeroDarkPurpleText
 import com.example.ui.theme.HeroLavenderBorder
 import com.example.ui.theme.HeroLavenderEnd
+import com.example.ui.theme.HeroLavenderMid
 import com.example.ui.theme.HeroLavenderStart
+import com.example.ui.theme.HeroRadialVioletGlow
 import com.example.ui.theme.HeroScanBtnBg
 import com.example.ui.theme.HeroScanBtnBorder
 import com.example.ui.theme.IndigoAccent
@@ -717,11 +722,6 @@ private fun DocumentScannerHeroBanner(
         label = "float_badge_b"
     )
 
-    val cardGradient = if (isDarkSurface) {
-        Brush.linearGradient(listOf(BrandDarkSurface, BrandDarkSurfaceVariant))
-    } else {
-        Brush.linearGradient(listOf(HeroLavenderStart, HeroLavenderEnd))
-    }
     val cardBorderColor = if (isDarkSurface) BrandDarkBorder else HeroCardBorder
     val pillBorderColor = if (isDarkSurface) BrandDarkBorder else HeroLavenderBorder
     val pillBgColor = if (isDarkSurface) BrandDarkSurface else PureWhite
@@ -731,8 +731,8 @@ private fun DocumentScannerHeroBanner(
 
     Card(
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, cardBorderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.2.dp, cardBorderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         modifier = Modifier
             .fillMaxWidth()
@@ -741,7 +741,125 @@ private fun DocumentScannerHeroBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(cardGradient)
+                .drawBehind {
+                    val cornerPx = 22.dp.toPx()
+                    if (isDarkSurface) {
+                        // Dark mode radiant plum-violet studio backdrop
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    BrandDarkSurface,
+                                    BrandDarkSurfaceVariant,
+                                    BrandDarkPrimaryContainer.copy(alpha = 0.75f)
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            )
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    HeroRadialVioletGlow.copy(alpha = 0.24f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.80f, size.height * 0.42f),
+                                radius = size.width * 0.56f
+                            ),
+                            radius = size.width * 0.56f,
+                            center = Offset(size.width * 0.80f, size.height * 0.42f)
+                        )
+                        drawRoundRect(
+                            color = PureWhite.copy(alpha = 0.08f),
+                            topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                            size = Size(
+                                (size.width - 2.dp.toPx()).coerceAtLeast(0f),
+                                (size.height - 2.dp.toPx()).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx),
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    } else {
+                        // 1. Vibrant multi-stop lavender-orchid-periwinkle diagonal base gradient
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    HeroLavenderStart,
+                                    HeroLavenderMid,
+                                    HeroLavenderEnd
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            )
+                        )
+                        // 2. Warm luminous violet radial glow behind the right document illustration
+                        val violetCenter = Offset(size.width * 0.80f, size.height * 0.42f)
+                        val violetRadius = (size.width * 0.58f).coerceAtLeast(1f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    HeroRadialVioletGlow.copy(alpha = 0.44f),
+                                    HeroLavenderEnd.copy(alpha = 0.18f),
+                                    Color.Transparent
+                                ),
+                                center = violetCenter,
+                                radius = violetRadius
+                            ),
+                            radius = violetRadius,
+                            center = violetCenter
+                        )
+                        // 3. Soft pearl-white highlight glow near top-left
+                        val pearlCenter = Offset(size.width * 0.14f, size.height * 0.08f)
+                        val pearlRadius = (size.width * 0.56f).coerceAtLeast(1f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    PureWhite.copy(alpha = 0.80f),
+                                    PureWhite.copy(alpha = 0.24f),
+                                    Color.Transparent
+                                ),
+                                center = pearlCenter,
+                                radius = pearlRadius
+                            ),
+                            radius = pearlRadius,
+                            center = pearlCenter
+                        )
+                        // 4. Subtle diagonal top inner sheen
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    PureWhite.copy(alpha = 0.36f),
+                                    PureWhite.copy(alpha = 0.08f),
+                                    Color.Transparent
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(size.width * 0.42f, size.height * 0.46f)
+                            )
+                        )
+                        // 5. Crisp subtle inner luminous rim sheen
+                        val inset = 1.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    PureWhite.copy(alpha = 0.72f),
+                                    PureWhite.copy(alpha = 0.18f),
+                                    HeroRadialVioletGlow.copy(alpha = 0.22f)
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            ),
+                            topLeft = Offset(inset, inset),
+                            size = Size(
+                                (size.width - inset * 2f).coerceAtLeast(0f),
+                                (size.height - inset * 2f).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(
+                                (cornerPx - inset).coerceAtLeast(0f),
+                                (cornerPx - inset).coerceAtLeast(0f)
+                            ),
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1133,15 +1251,14 @@ private fun HeroSecondaryWhiteButton(
     val borderColor = if (isDarkSurface) BrandDarkBorder else HeroLavenderBorder
     val fgColor = if (isDarkSurface) BrandDarkPrimary else HeroDarkPurpleText
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = 1.dp,
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
             .testTag(testTag)
-            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier

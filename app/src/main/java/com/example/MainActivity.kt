@@ -482,6 +482,12 @@ private fun SfEditorRootShell(
                     }
                 }
 
+                val openQrScanner: () -> Unit = {
+                    navController.navigate(SfRoutes.QR_SCANNER) {
+                        launchSingleTop = true
+                    }
+                }
+
                 Box(modifier = Modifier.weight(1f)) {
                     NavHost(
                         navController = navController,
@@ -492,7 +498,7 @@ private fun SfEditorRootShell(
                                 container = container,
                                 onOpenScanner = { navController.navigate(SfRoutes.scanner()) },
                                 onOpenIdCardScanner = { navController.navigate(SfRoutes.scanner(ScanMode.ID_CARD)) },
-                                onOpenQrScanner = { navController.navigate(SfRoutes.QR_SCANNER) },
+                                onOpenQrScanner = openQrScanner,
                                 onOpenReader = { id -> navController.navigate(SfRoutes.reader(id)) },
                                 onOpenEditor = { id, sign -> navController.navigate(SfRoutes.editor(id, sign)) },
                                 onOpenTool = { tool -> navController.navigate(SfRoutes.tools(tool)) },
@@ -539,7 +545,7 @@ private fun SfEditorRootShell(
                                 onOpenFormFiller = { id -> navController.navigate(SfRoutes.formFiller(id)) },
                                 onOpenRedaction = { id -> navController.navigate(SfRoutes.redactPdf(id)) },
                                 onOpenPageCrop = { id -> navController.navigate(SfRoutes.cropPdf(id)) },
-                                onOpenQrScanner = { navController.navigate(SfRoutes.QR_SCANNER) },
+                                onOpenQrScanner = openQrScanner,
                                 onOpenIdCardScanner = { navController.navigate(SfRoutes.scanner(ScanMode.ID_CARD)) },
                                 onOpenComparePdf = { navController.navigate(SfRoutes.PDF_COMPARE) },
                                 onOpenAccessibilityChecker = { navController.navigate(SfRoutes.PDF_ACCESSIBILITY) },

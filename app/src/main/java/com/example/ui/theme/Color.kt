@@ -78,12 +78,15 @@ val SlateSubtitle = Color(0xFF64748B)
 val ActiveGreenText = Color(0xFF15803D)
 
 // Lavender Studio Hero Banner Tokens
-val HeroLavenderStart = Color(0xFFF2EAFF)
-val HeroLavenderEnd = Color(0xFFE6D8FF)
-val HeroCardBorder = Color(0xFFD8C6FF)
+val HeroLavenderStart = Color(0xFFF7F2FF)
+val HeroLavenderMid = Color(0xFFE6D5FF)
+val HeroLavenderEnd = Color(0xFFD7C0FF)
+val HeroCardBorder = Color(0xFFC8B0FF)
+val HeroRadialVioletGlow = Color(0xFFB388FF)
 val HeroLavenderBorder = Color(0xFFDDD0FF)
 val HeroDarkPurpleText = Color(0xFF5B21B6)
 val HeroScanBtnBg = Color(0xFFE4D5FF)
 val HeroScanBtnBorder = Color(0xFFC4AEFF)
+
 
 
