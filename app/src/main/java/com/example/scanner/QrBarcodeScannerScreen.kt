@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -138,6 +139,7 @@ data class ScannedCodeItem(
     val formatLabel: String,
     val typeLabel: String,
     val isUrl: Boolean,
+    val aadhaarDetails: AadhaarQrDetails? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -234,11 +236,13 @@ fun QrBarcodeScannerScreen(
     fun handleDetectedPayload(payload: DecodedBarcodePayload) {
         val raw = payload.rawValue.trim()
         if (raw.isEmpty()) return
+        val aadhaar = AadhaarSecureQrParser.parse(raw)
         val item = ScannedCodeItem(
             rawValue = raw,
             formatLabel = payload.formatLabel,
-            typeLabel = barcodeTypeLabel(payload.valueType, raw),
-            isUrl = isActionableLink(payload.valueType, raw)
+            typeLabel = if (aadhaar != null) "Aadhaar Secure QR" else barcodeTypeLabel(payload.valueType, raw),
+            isUrl = if (aadhaar != null) false else isActionableLink(payload.valueType, raw),
+            aadhaarDetails = aadhaar
         )
         errorBanner = null
         activeResult = item
@@ -293,10 +297,10 @@ fun QrBarcodeScannerScreen(
         }
     }
 
-    fun copyToClipboard(text: String) {
+    fun copyToClipboard(text: String, confirmation: String = "Copied to clipboard") {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Scanned QR/Barcode", text))
-        statusBanner = "Copied to clipboard"
+        statusBanner = confirmation
     }
 
     fun openLink(raw: String) {
@@ -315,14 +319,16 @@ fun QrBarcodeScannerScreen(
         scope.launch {
             try {
                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val filePrefix = if (item.aadhaarDetails != null) "Aadhaar_QR_$dateTag" else "QR_Scan_$dateTag"
                 val dest = container.fileManager.createUniqueFile(
                     container.fileManager.documentsDir,
-                    "QR_Scan_$dateTag",
+                    filePrefix,
                     "txt"
                 )
+                val contentBody = item.aadhaarDetails?.toFormattedText() ?: item.rawValue
                 withContext(Dispatchers.IO) {
                     dest.writeText(
-                        "Format: ${item.formatLabel}\nType: ${item.typeLabel}\nScanned: ${Date(item.timestamp)}\n\n${item.rawValue}"
+                        "Format: ${item.formatLabel}\nType: ${item.typeLabel}\nScanned: ${Date(item.timestamp)}\n\n$contentBody"
                     )
                 }
                 val doc = container.repository.registerLocalFile(
@@ -352,16 +358,24 @@ fun QrBarcodeScannerScreen(
         scope.launch {
             try {
                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val aadhaar = item.aadhaarDetails
+                val filePrefix = if (aadhaar != null) "Aadhaar_QR_$dateTag" else "QR_Scan_$dateTag"
                 val dest = container.fileManager.createUniqueFile(
                     container.fileManager.documentsDir,
-                    "QR_Scan_$dateTag",
+                    filePrefix,
                     "pdf"
                 )
+                val pdfTitle = if (aadhaar != null) {
+                    "SF PDF Tools - Aadhaar Secure QR Details"
+                } else {
+                    "SF PDF Tools — QR & Barcode Scan"
+                }
+                val pdfBody = aadhaar?.toFormattedText() ?: item.rawValue
                 withContext(Dispatchers.IO) {
                     writeTextReportToPdf(
-                        title = "SF PDF Tools — QR & Barcode Scan",
+                        title = pdfTitle,
                         meta = "Format: ${item.formatLabel}  |  Type: ${item.typeLabel}  |  Date: $dateTag",
-                        body = item.rawValue,
+                        body = pdfBody,
                         outputFile = dest
                     )
                 }
@@ -373,7 +387,7 @@ fun QrBarcodeScannerScreen(
                     activityAction = "QR Scanned"
                 )
                 exportSource = ExportSource(
-                    title = "QR Result Saved as PDF",
+                    title = if (aadhaar != null) "Aadhaar QR Saved as PDF" else "QR Result Saved as PDF",
                     summary = "${doc.name} • 1 page",
                     baseName = dest.nameWithoutExtension,
                     files = listOf(dest),
@@ -792,61 +806,169 @@ fun QrBarcodeScannerScreen(
                                         Text("Scan Again", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
-                                Text(
-                                    text = current.rawValue,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { copyToClipboard(current.rawValue) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("qr_copy_btn")
+                                val aadhaar = current.aadhaarDetails
+                                if (aadhaar != null) {
+                                    // Clean "Aadhaar Secure QR Verified" badge + structured readable fields
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFFDCFCE7),
+                                        border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f)),
+                                        modifier = Modifier.testTag("qr_aadhaar_verified_badge")
                                     ) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Copy")
-                                    }
-                                    if (current.isUrl) {
-                                        Button(
-                                            onClick = { openLink(current.rawValue) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("qr_open_link_btn")
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Open Link")
+                                            Icon(
+                                                imageVector = Icons.Filled.VerifiedUser,
+                                                contentDescription = "Aadhaar Secure QR Verified",
+                                                tint = Color(0xFF15803D),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Aadhaar Secure QR Verified",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF15803D)
+                                            )
                                         }
                                     }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { saveResultAsPdf(current) },
+
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("qr_save_pdf_btn")
+                                            .fillMaxWidth()
+                                            .testTag("qr_aadhaar_fields_card")
                                     ) {
-                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Save as PDF")
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (aadhaar.referenceIdMasked.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Reference ID", value = aadhaar.referenceIdMasked)
+                                            }
+                                            if (aadhaar.name.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Name", value = aadhaar.name)
+                                            }
+                                            if (aadhaar.dob.isNotBlank()) {
+                                                AadhaarFieldRow(label = "DOB", value = aadhaar.dob)
+                                            }
+                                            if (aadhaar.gender.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Gender", value = aadhaar.gender)
+                                            }
+                                            if (aadhaar.careOf.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Care Of (C/O)", value = aadhaar.careOf)
+                                            }
+                                            if (aadhaar.fullAddress.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Address", value = aadhaar.fullAddress)
+                                            }
+                                            if (aadhaar.pinCode.isNotBlank()) {
+                                                AadhaarFieldRow(label = "Pin Code", value = aadhaar.pinCode)
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    text = aadhaar.toFormattedText(),
+                                                    confirmation = "Aadhaar details copied to clipboard"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_copy_details_btn")
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copy Details")
+                                        }
+                                        Button(
+                                            onClick = { saveResultAsPdf(current) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_save_pdf_btn")
+                                        ) {
+                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save as PDF")
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = { saveResultAsText(current) },
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .testTag("qr_save_txt_btn")
                                     ) {
                                         Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Save Text")
+                                    }
+                                } else {
+                                    Text(
+                                        text = current.rawValue,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { copyToClipboard(current.rawValue) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_copy_btn")
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copy")
+                                        }
+                                        if (current.isUrl) {
+                                            Button(
+                                                onClick = { openLink(current.rawValue) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("qr_open_link_btn")
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Open Link")
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { saveResultAsPdf(current) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_save_pdf_btn")
+                                        ) {
+                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save as PDF")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { saveResultAsText(current) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("qr_save_txt_btn")
+                                        ) {
+                                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save Text")
+                                        }
                                     }
                                 }
                             }
@@ -925,7 +1047,11 @@ fun QrBarcodeScannerScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = item.rawValue,
+                                    text = item.aadhaarDetails?.let { details ->
+                                        listOf(details.name, details.referenceIdMasked)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" • ")
+                                    } ?: item.rawValue,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -947,6 +1073,24 @@ fun QrBarcodeScannerScreen(
                 exportSource = null
                 onOpenDocument(docId)
             }
+        )
+    }
+}
+
+@Composable
+private fun AadhaarFieldRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Medium
         )
     }
 }
