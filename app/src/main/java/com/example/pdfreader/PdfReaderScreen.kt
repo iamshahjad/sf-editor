@@ -1,7 +1,11 @@
 package com.example.pdfreader
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +32,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +48,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.RotateRight
@@ -58,8 +65,10 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Pause
@@ -113,8 +122,10 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -226,14 +237,79 @@ fun PdfReaderScreen(
     var showBookmarksDialog by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<PdfSearchMatch>>(emptyList()) }
+    var searchResult by remember {
+        mutableStateOf(PdfMultiPageSearchResult(query = "", occurrences = emptyList(), pageSummaries = emptyList()))
+    }
+    var activeOccurrenceIndex by remember { mutableIntStateOf(-1) }
+    var hasExecutedSearch by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
+    var searchProgressText by remember { mutableStateOf("") }
+
+    var activeTextSelection by remember { mutableStateOf<PageTextSelection?>(null) }
+    var isDraggingTextSelection by remember { mutableStateOf(false) }
+
+    val occurrencesByPage = remember(searchResult) {
+        searchResult.occurrences.groupBy { it.pageIndex }
+    }
 
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val currentPageIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
     val bookmarks by container.repository.getBookmarks(documentId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val isCurrentBookmarked = bookmarks.any { it.pageIndex == currentPageIndex }
+
+    fun navigateToOccurrence(targetIndex: Int) {
+        val occ = searchResult.occurrences.getOrNull(targetIndex) ?: return
+        activeOccurrenceIndex = targetIndex
+        activeTextSelection = null
+        scope.launch {
+            val estPageHeightPx = with(density) { 480.dp.toPx() }
+            val scrollOffsetPx = ((occ.focusY - 0.25f) * estPageHeightPx).roundToInt().coerceAtLeast(0)
+            listState.animateScrollToItem(index = occ.pageIndex, scrollOffset = scrollOffsetPx)
+            if (zoomScale > 1.02f && viewportSize.width > 0 && viewportSize.height > 0) {
+                val targetPanX = (0.5f - occ.focusX) * viewportSize.width * (zoomScale - 1f)
+                val targetPanY = (0.4f - occ.focusY) * viewportSize.height * (zoomScale - 1f)
+                panOffset = clampPan(Offset(targetPanX, targetPanY), zoomScale, viewportSize)
+            }
+        }
+    }
+
+    fun executeMultiPageSearch() {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            searchResult = PdfMultiPageSearchResult("", emptyList(), emptyList())
+            activeOccurrenceIndex = -1
+            hasExecutedSearch = false
+            return
+        }
+        scope.launch {
+            isSearching = true
+            hasExecutedSearch = true
+            activeTextSelection = null
+            searchProgressText = if (pageCount > 0) "Searching 1/$pageCount pages…" else "Searching pages…"
+            val result = engine.searchAllPages(trimmed) { scanned, total ->
+                searchProgressText = "Searching pages… ($scanned/$total)"
+            }
+            searchResult = result
+            isSearching = false
+            searchProgressText = ""
+            if (result.occurrences.isNotEmpty()) {
+                val firstOnOrAfterCurrent = result.occurrences.indexOfFirst { it.pageIndex >= currentPageIndex }
+                val targetIdx = if (firstOnOrAfterCurrent >= 0) firstOnOrAfterCurrent else 0
+                navigateToOccurrence(targetIdx)
+            } else {
+                activeOccurrenceIndex = -1
+            }
+        }
+    }
+
+    fun copySelectedTextToClipboard(selectedText: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("PDF Text", selectedText))
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+        activeTextSelection = null
+    }
 
     fun loadWithPassword(file: File, password: String) {
         scope.launch {
@@ -272,6 +348,10 @@ fun PdfReaderScreen(
                     docEntity = fresh
                     val f = File(fresh.filePath)
                     activeFile = f
+                    searchResult = PdfMultiPageSearchResult("", emptyList(), emptyList())
+                    activeOccurrenceIndex = -1
+                    hasExecutedSearch = false
+                    activeTextSelection = null
                     engine.close()
                     loadWithPassword(f, "")
                 } catch (e: Exception) {
@@ -326,6 +406,7 @@ fun PdfReaderScreen(
                 presentationAutoPlay = false
                 presentationMode = false
             }
+            activeTextSelection != null -> activeTextSelection = null
             fullScreen -> fullScreen = false
             else -> onBack()
         }
@@ -491,54 +572,132 @@ fun PdfReaderScreen(
                                 onValueChange = { searchQuery = it },
                                 placeholder = { Text("Search text in PDF…") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { executeMultiPageSearch() }),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("reader_search_input")
                             )
                             TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        isSearching = true
-                                        searchResults = engine.searchText(searchQuery)
-                                        isSearching = false
-                                    }
-                                },
+                                onClick = { executeMultiPageSearch() },
                                 modifier = Modifier.testTag("reader_search_go")
                             ) {
                                 Text("Find")
                             }
-                            IconButton(onClick = { showSearchBar = false; searchResults = emptyList() }) {
+                            IconButton(
+                                onClick = {
+                                    showSearchBar = false
+                                    searchResult = PdfMultiPageSearchResult("", emptyList(), emptyList())
+                                    activeOccurrenceIndex = -1
+                                    hasExecutedSearch = false
+                                }
+                            ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Close search")
                             }
                         }
                         if (isSearching) {
                             Text(
-                                "Searching pages…",
+                                searchProgressText.ifBlank { "Searching pages…" },
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                             )
-                        } else if (searchResults.isNotEmpty()) {
+                        } else if (searchResult.occurrences.isNotEmpty()) {
+                            val totalMatches = searchResult.occurrences.size
+                            val safeActiveIdx = activeOccurrenceIndex.coerceIn(0, totalMatches - 1)
+                            val activeOcc = searchResult.occurrences[safeActiveIdx]
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "${safeActiveIdx + 1}/$totalMatches • P.${activeOcc.pageIndex + 1}: ${activeOcc.snippet}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val prevIdx = if (safeActiveIdx > 0) safeActiveIdx - 1 else totalMatches - 1
+                                        navigateToOccurrence(prevIdx)
+                                    },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("reader_search_prev_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = "Previous match"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val nextIdx = (safeActiveIdx + 1) % totalMatches
+                                        navigateToOccurrence(nextIdx)
+                                    },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("reader_search_next_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Next match"
+                                    )
+                                }
+                            }
+
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(searchResults.size) { i ->
-                                    val m = searchResults[i]
+                                items(searchResult.pageSummaries.size) { i ->
+                                    val summary = searchResult.pageSummaries[i]
+                                    val isCurrentMatchPage = summary.pageIndex == activeOcc.pageIndex
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.clickable {
-                                            scope.launch { listState.animateScrollToItem(m.pageIndex) }
-                                        }
+                                        color = if (isCurrentMatchPage) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        modifier = Modifier
+                                            .clickable {
+                                                navigateToOccurrence(summary.firstOccurrenceIndex)
+                                            }
+                                            .testTag("reader_search_page_chip_${summary.pageIndex + 1}")
                                     ) {
                                         Text(
-                                            text = "P.${m.pageIndex + 1} (${m.matchCountOnPage}): ${m.snippet.take(28)}",
+                                            text = "P.${summary.pageIndex + 1} (${summary.matchCount})",
                                             style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            fontWeight = if (isCurrentMatchPage) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isCurrentMatchPage) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
                                 }
                             }
+                        } else if (hasExecutedSearch && searchQuery.isNotBlank()) {
+                            Text(
+                                text = "No matches found across all $pageCount pages",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -696,9 +855,14 @@ fun PdfReaderScreen(
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {
-                            if (fullScreen) fullScreen = false
+                            if (activeTextSelection != null) {
+                                activeTextSelection = null
+                            } else if (fullScreen) {
+                                fullScreen = false
+                            }
                         },
                         onDoubleTap = { tapOffset ->
+                            activeTextSelection = null
                             if (zoomScale > 1.05f) {
                                 animateZoomTo(1f)
                             } else {
@@ -735,7 +899,12 @@ fun PdfReaderScreen(
                                 event.changes.forEach { change ->
                                     if (change.positionChanged()) change.consume()
                                 }
-                            } else if (pressedCount == 1 && zoomScale > 1.01f) {
+                            } else if (
+                                pressedCount == 1 &&
+                                zoomScale > 1.01f &&
+                                !isDraggingTextSelection &&
+                                event.changes.none { it.isConsumed }
+                            ) {
                                 // Smooth 1-finger panning in all directions while zoomed in
                                 val panChange = event.calculatePan()
                                 if (panChange != Offset.Zero) {
@@ -788,7 +957,7 @@ fun PdfReaderScreen(
                 pageCount > 0 -> {
                     LazyColumn(
                         state = listState,
-                        userScrollEnabled = zoomScale <= 1.01f,
+                        userScrollEnabled = zoomScale <= 1.01f && !isDraggingTextSelection,
                         contentPadding = PaddingValues(vertical = 12.dp, horizontal = if (fitWidth) 8.dp else 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
@@ -806,7 +975,13 @@ fun PdfReaderScreen(
                                 pageIndex = index,
                                 pageCount = pageCount,
                                 rotationDeg = pageRotation,
-                                colorFilter = activeColorFilter
+                                colorFilter = activeColorFilter,
+                                pageOccurrences = occurrencesByPage[index].orEmpty(),
+                                activeOccurrenceIndex = activeOccurrenceIndex,
+                                activeSelection = activeTextSelection,
+                                onUpdateSelection = { activeTextSelection = it },
+                                onDraggingSelectionChanged = { isDraggingTextSelection = it },
+                                onCopySelectedText = { text -> copySelectedTextToClipboard(text) }
                             )
                         }
                     }
@@ -1171,12 +1346,23 @@ private fun PdfPageItem(
     pageIndex: Int,
     pageCount: Int,
     rotationDeg: Int,
-    colorFilter: ColorFilter?
+    colorFilter: ColorFilter?,
+    pageOccurrences: List<PdfSearchOccurrence>,
+    activeOccurrenceIndex: Int,
+    activeSelection: PageTextSelection?,
+    onUpdateSelection: (PageTextSelection?) -> Unit,
+    onDraggingSelectionChanged: (Boolean) -> Unit,
+    onCopySelectedText: (String) -> Unit
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var pageTextLayer by remember(pageIndex) { mutableStateOf<PdfPageTextLayer?>(null) }
 
     LaunchedEffect(pageIndex) {
         bitmap = engine.renderPage(pageIndex, targetWidthPx = 1450)
+    }
+
+    LaunchedEffect(pageIndex, pageOccurrences) {
+        pageTextLayer = engine.getPageTextLayer(pageIndex, allowOcrFallback = true)
     }
 
     Surface(
@@ -1192,16 +1378,42 @@ private fun PdfPageItem(
                 .height(if (bitmap == null) 420.dp else (bitmap!!.height.toFloat() / bitmap!!.width.coerceAtLeast(1) * 360).dp.coerceIn(240.dp, 680.dp)),
             contentAlignment = Alignment.Center
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = "PDF Page ${pageIndex + 1} of $pageCount",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .rotate(rotationDeg.toFloat()),
-                    contentScale = ContentScale.Fit,
-                    colorFilter = colorFilter
-                )
+            val bmp = bitmap
+            if (bmp != null) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmpAspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+                    val boxAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else bmpAspect
+                    val fittedWidth = if (boxAspect > bmpAspect) maxHeight * bmpAspect else maxWidth
+                    val fittedHeight = if (boxAspect > bmpAspect) maxHeight else maxWidth / bmpAspect
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = fittedWidth, height = fittedHeight)
+                            .rotate(rotationDeg.toFloat())
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "PDF Page ${pageIndex + 1} of $pageCount",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.FillBounds,
+                            colorFilter = colorFilter
+                        )
+                        PdfPageInteractiveOverlay(
+                            pageIndex = pageIndex,
+                            pageTextLayer = pageTextLayer,
+                            pageOccurrences = pageOccurrences,
+                            activeOccurrenceIndex = activeOccurrenceIndex,
+                            activeSelection = activeSelection,
+                            onUpdateSelection = onUpdateSelection,
+                            onDraggingSelectionChanged = onDraggingSelectionChanged,
+                            onCopySelectedText = onCopySelectedText,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             } else {
                 CircularProgressIndicator(modifier = Modifier.size(28.dp))
             }
