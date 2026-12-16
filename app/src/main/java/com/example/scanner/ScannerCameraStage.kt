@@ -98,6 +98,7 @@ internal fun ScannerCameraStage(
     onToggleAutoCapture: () -> Unit,
     onPhotoCaptured: (File) -> Unit,
     onOpenReview: () -> Unit,
+    onLaunchSmartScanner: (() -> Unit)? = null,
     onBack: () -> Unit,
     tempDir: File
 ) {
@@ -173,7 +174,7 @@ internal fun ScannerCameraStage(
                             it.surfaceProvider = previewView.surfaceProvider
                         }
                         val capture = ImageCapture.Builder()
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                             .setFlashMode(
                                 if (state.flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
                             )
@@ -443,15 +444,32 @@ internal fun ScannerCameraStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onImportGallery,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .testTag("scanner_gallery_btn")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = "Import photos", tint = PureWhite)
+                        IconButton(
+                            onClick = onImportGallery,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .testTag("scanner_gallery_btn")
+                        ) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = "Import photos", tint = PureWhite)
+                        }
+                        if (onLaunchSmartScanner != null) {
+                            IconButton(
+                                onClick = onLaunchSmartScanner,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(ScannerPurple.copy(alpha = 0.85f))
+                                    .testTag("scanner_mlkit_btn")
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = "Smart Document Scanner", tint = PureWhite, modifier = Modifier.size(20.dp))
+                            }
+                        }
                     }
 
                     // Shutter Button with Animated Auto-Capture Progress Ring

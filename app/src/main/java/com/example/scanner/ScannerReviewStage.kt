@@ -164,6 +164,7 @@ internal fun ScannerReviewStage(
     onSelectPage: (Int) -> Unit,
     onAddMoreCamera: () -> Unit,
     onAddMoreGallery: () -> Unit,
+    onAddMoreSmartScan: (() -> Unit)? = null,
     onEditCrop: () -> Unit,
     onRotate: () -> Unit,
     onRetake: () -> Unit,
@@ -1475,6 +1476,7 @@ internal fun ScannerReviewStage(
             currentCount = state.pages.size,
             onCameraClick = onAddMoreCamera,
             onGalleryClick = onAddMoreGallery,
+            onSmartScanClick = onAddMoreSmartScan,
             onDismiss = { showAddPageSheet = false }
         )
     }

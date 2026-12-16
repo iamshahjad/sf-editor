@@ -68,9 +68,10 @@ import com.example.ui.theme.SoftLavenderCardBg
 import com.example.ui.theme.SoftLavenderCardBorder
 import com.example.ui.theme.sfHeadingColor
 
-private const val DEVELOPER_EMAIL = "zameeralam121@gmail.com"
+private const val SUPPORT_EMAIL = "support.sfpdftools@gmail.com"
 private const val BUSINESS_ADDRESS =
     "Ward No. 11, Pachgawa, Main Road, Bagaha 2, Bagaha, Pashchim Champaran, Bihar - 845105, India"
+private const val OFFICIAL_WEBSITE_URL = "https://sfpdftools.blogspot.com"
 private const val ONLINE_PRIVACY_POLICY_URL = "https://sfpdftools.blogspot.com/p/privacy-policy.html"
 
 private data class LegalSection(
@@ -79,6 +80,7 @@ private data class LegalSection(
     val body: String,
     val contactEmail: String? = null,
     val contactAddress: String? = null,
+    val websiteUrl: String? = null,
     val policyUrl: String? = null
 )
 
@@ -124,8 +126,9 @@ private val privacyPolicySections = listOf(
         number = "8",
         title = "Contact Us & Grievance Information",
         body = "Business / Publisher Name: SF PDF TOOLS\nUdyam MSME Reg. No.: UDYAM-BR-38-0081401\nProprietor & Grievance Officer: Shahjad Ansari",
-        contactEmail = DEVELOPER_EMAIL,
+        contactEmail = SUPPORT_EMAIL,
         contactAddress = BUSINESS_ADDRESS,
+        websiteUrl = OFFICIAL_WEBSITE_URL,
         policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
@@ -169,9 +172,10 @@ private val termsAndConditionsSections = listOf(
     LegalSection(
         number = "8",
         title = "Contact Information",
-        body = "Business / Publisher Name: SF PDF TOOLS\nUdyam MSME Reg. No.: UDYAM-BR-38-0081401\nProprietor & Grievance Officer: Shahjad Ansari\nSupport: Available for SF PDF Tools via developer email.",
-        contactEmail = DEVELOPER_EMAIL,
+        body = "Business / Publisher Name: SF PDF TOOLS\nUdyam MSME Reg. No.: UDYAM-BR-38-0081401\nProprietor & Grievance Officer: Shahjad Ansari\nSupport: Available for SF PDF Tools via official support email and website.",
+        contactEmail = SUPPORT_EMAIL,
         contactAddress = BUSINESS_ADDRESS,
+        websiteUrl = OFFICIAL_WEBSITE_URL,
         policyUrl = ONLINE_PRIVACY_POLICY_URL
     )
 )
@@ -368,7 +372,7 @@ fun PrivacyPolicyTermsScreen(
                                 ) {
                                     Text(
                                         text = buildAnnotatedString {
-                                            append("Email: ")
+                                            append("Support Email: ")
                                             withStyle(
                                                 SpanStyle(
                                                     color = linkColor,
@@ -393,6 +397,38 @@ fun PrivacyPolicyTermsScreen(
                                     lineHeight = 21.sp
                                 )
                             }
+                            section.websiteUrl?.let { url ->
+                                val linkColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            runCatching { uriHandler.openUri(url) }
+                                        }
+                                        .testTag("legal_official_website_url_${selectedTab}"),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            append("Official Website: ")
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = linkColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textDecoration = TextDecoration.Underline
+                                                )
+                                            ) {
+                                                append(url)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 21.sp
+                                    )
+                                }
+                            }
                             section.policyUrl?.let { url ->
                                 val linkColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
                                 Box(
@@ -408,7 +444,7 @@ fun PrivacyPolicyTermsScreen(
                                 ) {
                                     Text(
                                         text = buildAnnotatedString {
-                                            append("Online Policy: ")
+                                            append("Privacy Policy: ")
                                             withStyle(
                                                 SpanStyle(
                                                     color = linkColor,

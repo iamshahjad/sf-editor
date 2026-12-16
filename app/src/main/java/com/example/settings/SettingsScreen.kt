@@ -1,5 +1,7 @@
 package com.example.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,11 +36,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -70,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +120,7 @@ fun SettingsScreen(
     onOpenPrivacyTerms: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val settings by container.preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettingsState())
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -877,6 +885,158 @@ fun SettingsScreen(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                     )
                 }
+            }
+
+            CompactRowDivider()
+
+            val linkAccentColor = if (isDark) MaterialTheme.colorScheme.primary else SecurityActionPurple
+
+            // Row 4: Support Email
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable {
+                        runCatching {
+                            val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                                data = Uri.parse("mailto:support.sfpdftools@gmail.com")
+                            }
+                            context.startActivity(mailIntent)
+                        }.onFailure {
+                            errorMessage = "No email app found to send mail to support.sfpdftools@gmail.com"
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_support_email_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Email,
+                    contentDescription = "Support Email"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Support Email",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "support.sfpdftools@gmail.com",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = linkAccentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.OpenInNew,
+                    contentDescription = "Send support email",
+                    tint = subtitleColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            CompactRowDivider()
+
+            // Row 5: Official Website
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable {
+                        runCatching {
+                            uriHandler.openUri("https://sfpdftools.blogspot.com")
+                        }.onFailure {
+                            errorMessage = "Unable to open browser for Official Website."
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_official_website_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Language,
+                    contentDescription = "Official Website"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Official Website",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "https://sfpdftools.blogspot.com",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = linkAccentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.OpenInNew,
+                    contentDescription = "Open official website",
+                    tint = subtitleColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            CompactRowDivider()
+
+            // Row 6: Privacy Policy (Online)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable {
+                        runCatching {
+                            uriHandler.openUri("https://sfpdftools.blogspot.com/p/privacy-policy.html")
+                        }.onFailure {
+                            errorMessage = "Unable to open browser for Privacy Policy."
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_privacy_policy_web_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingsRowIconBadge(
+                    icon = Icons.Filled.Policy,
+                    contentDescription = "Privacy Policy"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Privacy Policy",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sfHeadingColor(),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "https://sfpdftools.blogspot.com/p/privacy-policy.html",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = linkAccentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.OpenInNew,
+                    contentDescription = "Open online Privacy Policy",
+                    tint = subtitleColor,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 

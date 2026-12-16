@@ -134,6 +134,7 @@ dependencies {
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.devanagari)
   implementation(libs.mlkit.barcode.scanning)
+  implementation(libs.play.services.mlkit.document.scanner)
   implementation(libs.zxing.core)
   implementation(libs.mlkit.translate)
   testImplementation(libs.androidx.compose.ui.test.junit4)

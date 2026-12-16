@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DragIndicator
@@ -481,6 +482,7 @@ internal fun StudioAddPageSheet(
     currentCount: Int,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
+    onSmartScanClick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -506,12 +508,32 @@ internal fun StudioAddPageSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = StudioTextMuted
             )
+            if (onSmartScanClick != null) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onSmartScanClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioAccentPurple),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("add_page_smart_scan_option")
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Smart Document Scan (Auto Corners)", fontWeight = FontWeight.SemiBold)
+                }
+            }
             Button(
                 onClick = {
                     onDismiss()
                     onCameraClick()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = StudioAccentPurple),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (onSmartScanClick != null) StudioDarkSurface else StudioAccentPurple
+                ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

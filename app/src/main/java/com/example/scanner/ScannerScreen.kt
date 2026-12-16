@@ -1,18 +1,23 @@
 package com.example.scanner
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -21,7 +26,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.SfEditorContainer
 import com.example.core.ui.InSectionResultExportSheet
 import com.example.core.ui.rememberMultiImagePicker
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
+}
 
 @Composable
 fun ScannerScreen(
@@ -52,6 +66,54 @@ fun ScannerScreen(
 
     val launchGalleryPicker = rememberMultiImagePicker(maxItems = 25) { uris ->
         vm.onImportImages(uris)
+    }
+
+    // Google ML Kit On-Device Document Scanner (SCANNER_MODE_FULL: auto edges, manual 4-point drag handles, perspective deskew, multi-page)
+    val mlKitScanner = remember {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(25)
+            .setResultFormats(
+                GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
+                GmsDocumentScannerOptions.RESULT_FORMAT_PDF
+            )
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options)
+    }
+
+    val mlKitLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(activityResult.data)
+            val pageUris = scanResult?.pages?.mapNotNull { it.imageUri }.orEmpty()
+            if (pageUris.isNotEmpty()) {
+                vm.onImportMlKitPages(pageUris)
+            }
+        }
+    }
+
+    fun launchMlKitDocumentScanner() {
+        val activity = context.findActivityOrNull() ?: return
+        mlKitScanner.getStartScanIntent(activity)
+            .addOnSuccessListener { intentSender ->
+                runCatching {
+                    mlKitLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                }
+            }
+            .addOnFailureListener {
+                // Play Services / ML Kit Document Scanner unavailable on this device; stay on built-in CameraX + 4-corner scanner
+            }
+    }
+
+    // Automatically launch ML Kit Document Scanner when entering the primary "Scan PDF" flow
+    var hasAutoLaunchedMlKit by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(initialMode) {
+        if (initialMode == null && !hasAutoLaunchedMlKit && state.pages.isEmpty()) {
+            hasAutoLaunchedMlKit = true
+            launchMlKitDocumentScanner()
+        }
     }
 
     var showSaveShareSheet by remember { mutableStateOf(false) }
@@ -111,6 +173,7 @@ fun ScannerScreen(
                 onToggleAutoCapture = vm::toggleAutoCapture,
                 onPhotoCaptured = vm::onCapturedFile,
                 onOpenReview = vm::openReviewStudio,
+                onLaunchSmartScanner = ::launchMlKitDocumentScanner,
                 onBack = {
                     if (state.pages.isNotEmpty()) vm.openReviewStudio() else onNavigateBack()
                 },
@@ -138,6 +201,7 @@ fun ScannerScreen(
                 onSelectPage = vm::selectPage,
                 onAddMoreCamera = vm::openCameraForMorePages,
                 onAddMoreGallery = launchGalleryPicker,
+                onAddMoreSmartScan = ::launchMlKitDocumentScanner,
                 onEditCrop = { vm.openCropEditor(state.selectedPageIndex) },
                 onRotate = vm::rotateCurrentPage,
                 onRetake = { vm.startRetakePage(state.selectedPageIndex) },
